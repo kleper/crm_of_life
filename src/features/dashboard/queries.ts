@@ -1,63 +1,65 @@
-import { PrismaClient } from "@prisma/client"
-import { auth } from "@/auth"
-import { calculateLevelProgress } from "@/lib/gamification"
-
-const prisma = new PrismaClient()
+import { db } from "@/db";
+import {
+  task,
+  userStats,
+  achievement,
+  userAchievement,
+  contact,
+  transaction,
+  tenantUser,
+  subtask,
+  taskCollaborator,
+} from "@/db/schema";
+import { eq, and, or, gte, lte, ne, isNotNull, inArray, desc, asc, sql } from "drizzle-orm";
+import { auth } from "@/auth";
+import { calculateLevelProgress } from "@/lib/gamification";
 
 export async function getProductivitySummary(userId: string, organizationId: string) {
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
   
-  const startOfWeek = new Date(today)
-  startOfWeek.setDate(today.getDate() - today.getDay() + (today.getDay() === 0 ? -6 : 1)) // Monday
+  const startOfWeek = new Date(today);
+  startOfWeek.setDate(today.getDate() - today.getDay() + (today.getDay() === 0 ? -6 : 1)); // Monday
   
-  const startOfMonth = new Date(today.getFullYear(), today.getMonth(), 1)
+  const startOfMonth = new Date(today.getFullYear(), today.getMonth(), 1);
 
-  const tasks = await prisma.task.findMany({
-    where: {
-      tenantId: organizationId,
-      OR: [
-        { assignedTo: userId },
-        { createdByUserId: userId }
-      ]
-    }
-  })
+  const tasks = await db.query.task.findMany({
+    where: and(
+      eq(task.tenantId, organizationId),
+      or(eq(task.assignedTo, userId), eq(task.createdByUserId, userId))
+    )
+  });
 
-  let completedToday = 0
-  let completedThisWeek = 0
-  let completedThisMonth = 0
-  let overdue = 0
-  let pending = 0
-  let totalAssigned = 0
+  let completedToday = 0;
+  let completedThisWeek = 0;
+  let completedThisMonth = 0;
+  let overdue = 0;
+  let pending = 0;
 
-  tasks.forEach(task => {
-    totalAssigned++
-    
-    if (task.status === "DONE" && task.completedAt) {
-      const completedDate = new Date(task.completedAt)
-      completedDate.setHours(0,0,0,0)
+  tasks.forEach((t) => {
+    if (t.status === "DONE" && t.completedAt) {
+      const completedDate = new Date(t.completedAt);
+      completedDate.setHours(0, 0, 0, 0);
       
-      if (completedDate.getTime() === today.getTime()) completedToday++
-      if (completedDate >= startOfWeek) completedThisWeek++
-      if (completedDate >= startOfMonth) completedThisMonth++
+      if (completedDate.getTime() === today.getTime()) completedToday++;
+      if (completedDate >= startOfWeek) completedThisWeek++;
+      if (completedDate >= startOfMonth) completedThisMonth++;
     } else {
-      pending++
-      if (task.dueDate && new Date(task.dueDate) < today) {
-        overdue++
+      pending++;
+      if (t.dueDate && new Date(t.dueDate) < today) {
+        overdue++;
       }
     }
-  })
+  });
 
-  // Tasa de completitud del mes (tareas completadas este mes / total de tareas creadas o completadas este mes o activas)
-  // Simplificamos: (completadas este mes) / (completadas este mes + pendientes creadas este mes)
-  const activeOrCompletedThisMonth = tasks.filter(t => 
+  const activeOrCompletedThisMonth = tasks.filter((t) => 
     (t.status === "DONE" && t.completedAt && new Date(t.completedAt) >= startOfMonth) ||
-    (t.status !== "DONE" && t.createdAt >= startOfMonth)
-  )
+    (t.status !== "DONE" && new Date(t.createdAt) >= startOfMonth)
+  );
 
   const completionRate = activeOrCompletedThisMonth.length > 0 
     ? Math.round((completedThisMonth / activeOrCompletedThisMonth.length) * 100) 
-    : 0
+    : 0;
 
   return {
     completedToday,
@@ -66,178 +68,165 @@ export async function getProductivitySummary(userId: string, organizationId: str
     pending,
     overdue,
     completionRate
-  }
+  };
 }
 
 export async function getWeeklyProductivity(userId: string, organizationId: string) {
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
   
-  const last7Days = Array.from({length: 7}, (_, i) => {
-    const d = new Date(today)
-    d.setDate(today.getDate() - (6 - i))
-    return d
-  })
+  const last7Days = Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(today);
+    d.setDate(today.getDate() - (6 - i));
+    return d;
+  });
 
-  const sevenDaysAgo = last7Days[0]
+  const sevenDaysAgo = last7Days[0];
 
-  const completedTasks = await prisma.task.findMany({
-    where: {
-      tenantId: organizationId,
-      OR: [
-        { assignedTo: userId },
-        { createdByUserId: userId }
-      ],
-      status: "DONE",
-      completedAt: {
-        gte: sevenDaysAgo
-      }
-    }
-  })
+  const completedTasks = await db.query.task.findMany({
+    where: and(
+      eq(task.tenantId, organizationId),
+      or(eq(task.assignedTo, userId), eq(task.createdByUserId, userId)),
+      eq(task.status, "DONE"),
+      gte(task.completedAt, sevenDaysAgo.toISOString())
+    )
+  });
 
-  return last7Days.map(date => {
-    const count = completedTasks.filter(t => {
-      const d = new Date(t.completedAt!)
-      d.setHours(0,0,0,0)
-      return d.getTime() === date.getTime()
-    }).length
+  return last7Days.map((date) => {
+    const count = completedTasks.filter((t) => {
+      const d = new Date(t.completedAt!);
+      d.setHours(0, 0, 0, 0);
+      return d.getTime() === date.getTime();
+    }).length;
 
     return {
       date: date.toISOString().split('T')[0], // YYYY-MM-DD
       dayName: date.toLocaleDateString('es-ES', { weekday: 'short' }),
       count
-    }
-  })
+    };
+  });
 }
 
 export async function getCategoryDistribution(userId: string, organizationId: string) {
-  const thirtyDaysAgo = new Date()
-  thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30)
+  const thirtyDaysAgo = new Date();
+  thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+  const thirtyDaysAgoIso = thirtyDaysAgo.toISOString();
 
-  // Show ALL tasks with categories (not just completed ones) so the panel
-  // isn't empty when the user has active tasks. Uses createdAt OR completedAt
-  // within the last 30 days to capture both active and recently finished work.
-  const tasks = await prisma.task.findMany({
-    where: {
-      tenantId: organizationId,
-      OR: [
-        { assignedTo: userId },
-        { createdByUserId: userId }
-      ],
-      categoryId: { not: null },
-      // Include tasks created in last 30 days OR completed in last 30 days
-      // OR still pending (not done) regardless of creation date
-      AND: [
-        {
-          OR: [
-            { status: { not: "DONE" } },
-            { completedAt: { gte: thirtyDaysAgo } },
-            { createdAt: { gte: thirtyDaysAgo } }
-          ]
-        }
-      ]
-    },
-    include: {
+  const tasks = await db.query.task.findMany({
+    where: and(
+      eq(task.tenantId, organizationId),
+      or(eq(task.assignedTo, userId), eq(task.createdByUserId, userId)),
+      isNotNull(task.categoryId),
+      or(
+        ne(task.status, "DONE"),
+        gte(task.completedAt, thirtyDaysAgoIso),
+        gte(task.createdAt, thirtyDaysAgoIso)
+      )
+    ),
+    with: {
       category: true
     }
-  })
+  });
 
-  const distribution: Record<string, { categoryName: string, color: string, count: number, totalPoints: number }> = {}
+  const distribution: Record<string, { categoryName: string, color: string, count: number, totalPoints: number }> = {};
 
-  tasks.forEach(task => {
-    if (!task.categoryId || !task.category) return
-    const catId = task.categoryId
+  tasks.forEach((t) => {
+    if (!t.categoryId || !t.category) return;
+    const catId = t.categoryId;
     
     if (!distribution[catId]) {
       distribution[catId] = {
-        categoryName: task.category.name,
-        color: task.category.color,
+        categoryName: t.category.name,
+        color: t.category.color,
         count: 0,
         totalPoints: 0
-      }
+      };
     }
     
-    distribution[catId].count++
-    distribution[catId].totalPoints += task.points
-  })
+    distribution[catId].count++;
+    distribution[catId].totalPoints += t.points;
+  });
 
-  return Object.values(distribution).sort((a, b) => b.count - a.count)
+  return Object.values(distribution).sort((a, b) => b.count - a.count);
 }
 
 export async function getGamificationProgress(userId: string, organizationId: string) {
-  let stats = await prisma.userStats.findUnique({
-    where: { userId_tenantId: { userId, tenantId: organizationId } }
-  })
+  let stats = await db.query.userStats.findFirst({
+    where: and(eq(userStats.userId, userId), eq(userStats.tenantId, organizationId))
+  });
 
   if (!stats) {
-    stats = await prisma.userStats.create({
-      data: { userId, tenantId: organizationId }
-    })
+    const [newStats] = await db.insert(userStats).values({
+      id: crypto.randomUUID(),
+      userId,
+      tenantId: organizationId,
+    }).returning();
+    stats = newStats;
   }
 
-  const progressPct = calculateLevelProgress(stats.totalPoints, stats.currentLevel)
-  // Puntos totales actuales vs puntos totales nivel actual
-  // Falta al prox nivel = getPointsForNextLevel - totalPoints
-  const pointsForNextLevel = Math.pow(stats.currentLevel, 2) * 100
-  const pointsMissing = pointsForNextLevel - stats.totalPoints
+  const progressPct = calculateLevelProgress(stats.totalPoints, stats.currentLevel);
+  const pointsForNextLevel = Math.pow(stats.currentLevel, 2) * 100;
+  const pointsMissing = pointsForNextLevel - stats.totalPoints;
 
   return {
     ...stats,
     progressPct,
     pointsMissing,
     pointsForNextLevel
-  }
+  };
 }
 
 export async function getAchievementsOverview(userId: string, organizationId: string) {
-  const allAchievements = await prisma.achievement.findMany()
-  const unlocked = await prisma.userAchievement.findMany({
-    where: { userId, tenantId: organizationId }
-  })
+  const allAchievements = await db.query.achievement.findMany();
+  const unlocked = await db.query.userAchievement.findMany({
+    where: and(eq(userAchievement.userId, userId), eq(userAchievement.tenantId, organizationId))
+  });
 
-  const unlockedMap = new Map(unlocked.map(u => [u.achievementId, u.unlockedAt]))
+  const unlockedMap = new Map(unlocked.map((u) => [u.achievementId, u.unlockedAt]));
 
-  const overview = allAchievements.map(ach => ({
+  const overview = allAchievements.map((ach) => ({
     ...ach,
     unlocked: unlockedMap.has(ach.id),
     unlockedAt: unlockedMap.get(ach.id) || null
-  }))
+  }));
 
-  // Ordenar: primero los desbloqueados (por fecha desc), luego pendientes por threshold asc
   return overview.sort((a, b) => {
-    if (a.unlocked && !b.unlocked) return -1
-    if (!a.unlocked && b.unlocked) return 1
+    if (a.unlocked && !b.unlocked) return -1;
+    if (!a.unlocked && b.unlocked) return 1;
     if (a.unlocked && b.unlocked) {
-      return new Date(b.unlockedAt!).getTime() - new Date(a.unlockedAt!).getTime()
+      return new Date(b.unlockedAt!).getTime() - new Date(a.unlockedAt!).getTime();
     }
-    // ambos no desbloqueados
-    return a.thresholdValue - b.thresholdValue
-  })
+    return a.thresholdValue - b.thresholdValue;
+  });
 }
 
 export async function getContactsPendingFollowUp() {
-  const session = await auth()
-  const organizationId = (session?.user as any)?.selectedTenantId
+  const session = await auth();
+  const organizationId = (session?.user as any)?.selectedTenantId;
 
   if (!session || !organizationId) {
-    return []
+    return [];
   }
 
-  const contacts = await prisma.contact.findMany({
-    where: { organizationId, followUpFrequencyDays: { not: null } },
-  })
+  const contacts = await db.query.contact.findMany({
+    where: and(eq(contact.tenantId, organizationId), isNotNull(contact.followUpFrequencyDays))
+  });
 
-  const now = new Date()
-  const pending = contacts.filter(c => {
+  const now = new Date();
+  const pending = contacts.filter((c) => {
     if (!c.lastContactedAt) return true;
-    const diffDays = Math.ceil(Math.abs(now.getTime() - c.lastContactedAt.getTime()) / (1000 * 60 * 60 * 24));
+    const diffDays = Math.ceil(Math.abs(now.getTime() - new Date(c.lastContactedAt).getTime()) / (1000 * 60 * 60 * 24));
     return diffDays > (c.followUpFrequencyDays as number);
-  }).map(c => {
+  }).map((c) => {
     let daysOverdue = 9999;
     if (c.lastContactedAt) {
-      daysOverdue = Math.ceil(Math.abs(now.getTime() - c.lastContactedAt.getTime()) / (1000 * 60 * 60 * 24)) - (c.followUpFrequencyDays as number);
+      daysOverdue = Math.ceil(Math.abs(now.getTime() - new Date(c.lastContactedAt).getTime()) / (1000 * 60 * 60 * 24)) - (c.followUpFrequencyDays as number);
     }
-    return { ...c, daysOverdue };
+    return {
+      ...c,
+      organizationId: c.tenantId,
+      daysOverdue
+    };
   });
 
   pending.sort((a, b) => b.daysOverdue - a.daysOverdue);
@@ -245,33 +234,37 @@ export async function getContactsPendingFollowUp() {
 }
 
 export async function getFinanceMonthBalance() {
-  const session = await auth()
-  const organizationId = (session?.user as any)?.selectedTenantId
+  const session = await auth();
+  const organizationId = (session?.user as any)?.selectedTenantId;
 
   if (!session || !organizationId) {
-    return { income: 0, expense: 0, balance: 0 }
+    return { income: 0, expense: 0, balance: 0 };
   }
 
   const now = new Date();
-  const startDate = new Date(now.getFullYear(), now.getMonth(), 1);
-  const endDate = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+  const startDate = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+  const endDate = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999).toISOString();
 
-  const transactions = await prisma.transaction.findMany({
-    where: {
-      organizationId,
-      transactionDate: { gte: startDate, lte: endDate }
-    },
-    include: { category: true }
+  const transactions = await db.query.transaction.findMany({
+    where: and(
+      eq(transaction.tenantId, organizationId),
+      gte(transaction.transactionDate, startDate),
+      lte(transaction.transactionDate, endDate)
+    ),
+    with: {
+      financeCategory: true
+    }
   });
 
   let income = 0;
   let expense = 0;
 
   for (const t of transactions) {
-    if (t.category.type === 'INGRESO') {
-      income += t.amount.toNumber();
+    const val = Number(t.amount) || 0;
+    if (t.financeCategory?.type === 'INGRESO') {
+      income += val;
     } else {
-      expense += t.amount.toNumber();
+      expense += val;
     }
   }
 
@@ -279,31 +272,31 @@ export async function getFinanceMonthBalance() {
 }
 
 export async function getTeamRanking(organizationId: string, currentUserId: string) {
-  // Check total users in organization
-  const userCount = await prisma.tenantUser.count({
-    where: { tenantId: organizationId }
-  })
+  const [{ count: userCount }] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(tenantUser)
+    .where(eq(tenantUser.tenantId, organizationId));
 
   if (userCount <= 1) {
-    return { isMultiplayer: false, ranking: [] }
+    return { isMultiplayer: false, ranking: [] };
   }
 
-  const tenantUsers = await prisma.tenantUser.findMany({
-    where: { tenantId: organizationId },
-    include: {
+  const tenantUsers = await db.query.tenantUser.findMany({
+    where: eq(tenantUser.tenantId, organizationId),
+    with: {
       user: {
-        select: { id: true, name: true, image: true }
+        columns: { id: true, name: true, image: true }
       }
     }
-  })
+  });
 
-  const stats = await prisma.userStats.findMany({
-    where: { tenantId: organizationId }
-  })
-  const statsMap = new Map(stats.map(s => [s.userId, s]))
+  const stats = await db.query.userStats.findMany({
+    where: eq(userStats.tenantId, organizationId)
+  });
+  const statsMap = new Map(stats.map((s) => [s.userId, s]));
 
-  const ranking = tenantUsers.map(tu => {
-    const s = statsMap.get(tu.userId) || { totalPoints: 0, currentLevel: 1, currentStreak: 0 }
+  const ranking = tenantUsers.map((tu) => {
+    const s = statsMap.get(tu.userId) || { totalPoints: 0, currentLevel: 1, currentStreak: 0 };
     return {
       userId: tu.userId,
       name: tu.user.name || "Usuario Desconocido",
@@ -312,60 +305,66 @@ export async function getTeamRanking(organizationId: string, currentUserId: stri
       currentLevel: s.currentLevel,
       currentStreak: s.currentStreak,
       isCurrentUser: tu.userId === currentUserId
-    }
-  })
+    };
+  });
 
-  // Ordenar por totalPoints desc, resolver empate por racha, luego nivel
   ranking.sort((a, b) => {
-    if (b.totalPoints !== a.totalPoints) return b.totalPoints - a.totalPoints
-    if (b.currentStreak !== a.currentStreak) return b.currentStreak - a.currentStreak
-    return b.currentLevel - a.currentLevel
-  })
+    if (b.totalPoints !== a.totalPoints) return b.totalPoints - a.totalPoints;
+    if (b.currentStreak !== a.currentStreak) return b.currentStreak - a.currentStreak;
+    return b.currentLevel - a.currentLevel;
+  });
 
-  const rankingWithPos = ranking.map((r, i) => ({ ...r, position: i + 1 }))
+  const rankingWithPos = ranking.map((r, i) => ({ ...r, position: i + 1 }));
 
-  return { isMultiplayer: true, ranking: rankingWithPos }
+  return { isMultiplayer: true, ranking: rankingWithPos };
 }
 
 export async function getOrgCollaborationStats(organizationId: string) {
-  // Por cada usuario del tenant: total de Subtasks completadas (across todas las Tasks), 
-  // total de Tasks donde participó como colaborador, y puntos de colaboración acumulados.
-  
-  const tenantUsers = await prisma.tenantUser.findMany({
-    where: { tenantId: organizationId },
-    include: {
+  const tenantUsers = await db.query.tenantUser.findMany({
+    where: eq(tenantUser.tenantId, organizationId),
+    with: {
       user: {
-        select: { id: true, name: true, image: true }
+        columns: { id: true, name: true, image: true }
       }
     }
   });
 
-  const stats = await prisma.userStats.findMany({
-    where: { tenantId: organizationId }
+  const stats = await db.query.userStats.findMany({
+    where: eq(userStats.tenantId, organizationId)
   });
-  const statsMap = new Map(stats.map(s => [s.userId, s]));
+  const statsMap = new Map(stats.map((s) => [s.userId, s]));
 
-  const completedSubtasks = await prisma.subtask.groupBy({
-    by: ['completedByUserId'],
-    where: {
-      completed: true,
-      completedByUserId: { not: null },
-      task: { tenantId: organizationId }
-    },
-    _count: { _all: true }
-  });
-  const subtasksMap = new Map(completedSubtasks.map(c => [c.completedByUserId, c._count._all]));
+  const completedSubtasks = await db
+    .select({
+      completedByUserId: subtask.completedByUserId,
+      count: sql<number>`count(*)::int`
+    })
+    .from(subtask)
+    .innerJoin(task, eq(subtask.taskId, task.id))
+    .where(
+      and(
+        eq(task.tenantId, organizationId),
+        eq(subtask.completed, true),
+        isNotNull(subtask.completedByUserId)
+      )
+    )
+    .groupBy(subtask.completedByUserId);
 
-  const collaborations = await prisma.taskCollaborator.groupBy({
-    by: ['userId'],
-    where: {
-      task: { tenantId: organizationId }
-    },
-    _count: { _all: true }
-  });
-  const collabMap = new Map(collaborations.map(c => [c.userId, c._count._all]));
+  const subtasksMap = new Map(completedSubtasks.map((c) => [c.completedByUserId, c.count]));
 
-  const results = tenantUsers.map(tu => {
+  const collaborations = await db
+    .select({
+      userId: taskCollaborator.userId,
+      count: sql<number>`count(*)::int`
+    })
+    .from(taskCollaborator)
+    .innerJoin(task, eq(taskCollaborator.taskId, task.id))
+    .where(eq(task.tenantId, organizationId))
+    .groupBy(taskCollaborator.userId);
+
+  const collabMap = new Map(collaborations.map((c) => [c.userId, c.count]));
+
+  const results = tenantUsers.map((tu) => {
     const s = statsMap.get(tu.userId);
     return {
       userId: tu.userId,
@@ -374,72 +373,75 @@ export async function getOrgCollaborationStats(organizationId: string) {
       completedSubtasks: subtasksMap.get(tu.userId) || 0,
       tasksCollaborated: collabMap.get(tu.userId) || 0,
       collaborationPoints: s?.collaborationPoints || 0
-    }
+    };
   });
 
-  // Ordenar por collaborationPoints desc
   results.sort((a, b) => b.collaborationPoints - a.collaborationPoints);
 
   return results;
 }
 
 export async function getAssignedPendingTasks(userId: string, organizationId: string, limit = 10) {
-  const tasks = await prisma.task.findMany({
-    where: {
-      tenantId: organizationId,
-      status: { not: "DONE" },
-      OR: [
-        { assignedTo: userId },
-        { collaborators: { some: { userId } } }
-      ]
-    },
-    include: {
+  const collabRows = await db
+    .select({ taskId: taskCollaborator.taskId })
+    .from(taskCollaborator)
+    .where(eq(taskCollaborator.userId, userId));
+  const collabTaskIds = collabRows.map((r) => r.taskId);
+
+  const userCondition = collabTaskIds.length > 0
+    ? or(eq(task.assignedTo, userId), inArray(task.id, collabTaskIds))
+    : eq(task.assignedTo, userId);
+
+  const tasks = await db.query.task.findMany({
+    where: and(
+      eq(task.tenantId, organizationId),
+      ne(task.status, "DONE"),
+      userCondition
+    ),
+    with: {
       category: true,
-      creator: {
-        select: { id: true, name: true, image: true }
+      user_createdByUserId: {
+        columns: { id: true, name: true, image: true }
       },
       subtasks: {
-        select: { id: true, completed: true }
+        columns: { id: true, completed: true }
       }
     },
-    orderBy: [
-      { dueDate: "asc" },
-      { createdAt: "desc" }
-    ],
-    take: limit
+    orderBy: [asc(task.dueDate), desc(task.createdAt)],
+    limit
   });
 
-  return tasks.map(t => ({
+  return tasks.map((t) => ({
     id: t.id,
     title: t.title,
     description: t.description,
     points: t.points,
     status: t.status,
-    dueDate: t.dueDate ? t.dueDate.toISOString() : null,
+    dueDate: t.dueDate ? String(t.dueDate) : null,
     dueTime: t.dueTime,
     categoryId: t.categoryId,
     categoryName: t.category?.name || null,
     categoryColor: t.category?.color || null,
     assignedTo: t.assignedTo,
     isCreatedByMe: t.createdByUserId === userId,
-    creatorName: t.creator?.name || "Compañero",
-    creatorImage: t.creator?.image || null,
+    creatorName: t.user_createdByUserId?.name || "Compañero",
+    creatorImage: t.user_createdByUserId?.image || null,
     totalSubtasks: t.subtasks.length,
-    completedSubtasks: t.subtasks.filter(st => st.completed).length
+    completedSubtasks: t.subtasks.filter((st) => st.completed).length
   }));
 }
 
 export async function getTenantMembers(organizationId: string) {
-  const tenantUsers = await prisma.tenantUser.findMany({
-    where: { tenantId: organizationId },
-    include: {
+  const tenantUsers = await db.query.tenantUser.findMany({
+    where: eq(tenantUser.tenantId, organizationId),
+    with: {
       user: {
-        select: { id: true, name: true, email: true, image: true }
+        columns: { id: true, name: true, email: true, image: true }
       }
     }
   });
 
-  return tenantUsers.map(tu => ({
+  return tenantUsers.map((tu) => ({
     id: tu.user.id,
     name: tu.user.name || tu.user.email || "Usuario",
     email: tu.user.email,
@@ -447,4 +449,3 @@ export async function getTenantMembers(organizationId: string) {
     role: tu.role
   }));
 }
-

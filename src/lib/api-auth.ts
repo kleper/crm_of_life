@@ -1,8 +1,8 @@
 import crypto from "crypto";
-import { PrismaClient } from "@prisma/client";
 import { NextResponse } from "next/server";
-
-const prisma = new PrismaClient();
+import { db } from "@/db";
+import { apiKey } from "@/db/schema";
+import { eq } from "drizzle-orm";
 
 export interface ApiAuthContext {
   userId: string;
@@ -97,22 +97,26 @@ export async function authenticateApiKey(request: Request): Promise<ApiAuthResul
   const keyHash = hashApiKey(token);
 
   try {
-    const apiKey = await prisma.apiKey.findUnique({
-      where: { keyHash },
-      include: {
-        user: { select: { id: true, name: true, email: true } },
-        tenant: { select: { id: true, name: true } },
+    const foundKey = await db.query.apiKey.findFirst({
+      where: (k, { eq }) => eq(k.keyHash, keyHash),
+      with: {
+        user: {
+          columns: { id: true, name: true, email: true },
+        },
+        tenant: {
+          columns: { id: true, name: true },
+        },
       },
     });
 
-    if (!apiKey) {
+    if (!foundKey) {
       return {
         success: false,
         response: apiError("Clave API inválida o no reconocida.", 401),
       };
     }
 
-    if (apiKey.expiresAt && apiKey.expiresAt < new Date()) {
+    if (foundKey.expiresAt && new Date(foundKey.expiresAt) < new Date()) {
       return {
         success: false,
         response: apiError("La clave API ha expirado. Por favor genera una nueva.", 401),
@@ -120,11 +124,9 @@ export async function authenticateApiKey(request: Request): Promise<ApiAuthResul
     }
 
     // Fire-and-forget lastUsedAt update
-    prisma.apiKey
-      .update({
-        where: { id: apiKey.id },
-        data: { lastUsedAt: new Date() },
-      })
+    db.update(apiKey)
+      .set({ lastUsedAt: new Date().toISOString() })
+      .where(eq(apiKey.id, foundKey.id))
       .catch((err) => {
         console.error("Error updating lastUsedAt for apiKey:", err);
       });
@@ -132,10 +134,10 @@ export async function authenticateApiKey(request: Request): Promise<ApiAuthResul
     return {
       success: true,
       context: {
-        userId: apiKey.userId,
-        tenantId: apiKey.tenantId,
-        user: apiKey.user,
-        apiKeyId: apiKey.id,
+        userId: foundKey.userId,
+        tenantId: foundKey.tenantId,
+        user: foundKey.user,
+        apiKeyId: foundKey.id,
       },
     };
   } catch (error) {

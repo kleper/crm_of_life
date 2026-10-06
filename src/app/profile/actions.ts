@@ -1,10 +1,10 @@
 "use server";
 
 import { auth } from "@/auth";
-import { PrismaClient } from "@prisma/client";
+import { db } from "@/db";
+import { user } from "@/db/schema";
+import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-
-const prisma = new PrismaClient();
 
 export async function updateNotificationPreferences(enabled: boolean) {
   const session = await auth();
@@ -12,10 +12,10 @@ export async function updateNotificationPreferences(enabled: boolean) {
 
   const userId = session.user.id as string;
 
-  await prisma.user.update({
-    where: { id: userId },
-    data: { notificationSoundsEnabled: enabled }
-  });
+  await db
+    .update(user)
+    .set({ notificationSoundsEnabled: enabled })
+    .where(eq(user.id, userId));
 
   revalidatePath("/profile");
 }

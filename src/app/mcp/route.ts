@@ -1,8 +1,8 @@
 import { authenticateApiKey } from "@/lib/api-auth";
-import { PrismaClient, TaskStatus } from "@prisma/client";
+import { db } from "@/db";
+import { task, category, tenantUser, userStats, TaskStatus } from "@/db/schema";
+import { eq, and, ne, lt, gte, or, ilike, desc, asc, sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
-
-const prisma = new PrismaClient();
 
 const READONLY_TOOLS = [
   {
@@ -226,39 +226,42 @@ export async function POST(request: Request) {
       let outputText = "";
 
       if (toolName === "list_tasks") {
-        const where: any = { tenantId };
+        const conditions = [eq(task.tenantId, tenantId)];
 
-        if (args.status && Object.values(TaskStatus).includes(args.status)) {
-          where.status = args.status;
+        if (args.status && (args.status === "TODO" || args.status === "IN_PROGRESS" || args.status === "DONE")) {
+          conditions.push(eq(task.status, args.status));
         }
 
         if (args.categoryId) {
-          where.categoryId = args.categoryId;
+          conditions.push(eq(task.categoryId, args.categoryId));
         }
 
         if (args.overdueOnly) {
-          where.dueDate = { lt: new Date() };
-          where.status = { not: TaskStatus.DONE };
+          conditions.push(lt(task.dueDate, new Date().toISOString()));
+          conditions.push(ne(task.status, "DONE"));
         }
 
         if (args.search) {
-          where.OR = [
-            { title: { contains: String(args.search), mode: "insensitive" } },
-            { description: { contains: String(args.search), mode: "insensitive" } },
-          ];
+          const searchPattern = `%${args.search}%`;
+          conditions.push(
+            or(
+              ilike(task.title, searchPattern),
+              ilike(task.description, searchPattern)
+            )!
+          );
         }
 
         const limit = Math.min(Math.max(1, parseInt(args.limit || "20", 10)), 50);
 
-        const tasks = await prisma.task.findMany({
-          where,
-          include: {
-            category: { select: { name: true, color: true } },
-            assignee: { select: { id: true, name: true, email: true } },
-            subtasks: { select: { id: true, title: true, completed: true } },
+        const tasks = await db.query.task.findMany({
+          where: and(...conditions),
+          with: {
+            category: { columns: { name: true, color: true } },
+            user_assignedTo: { columns: { id: true, name: true, email: true } },
+            subtasks: { columns: { id: true, title: true, completed: true } },
           },
-          orderBy: { createdAt: "desc" },
-          take: limit,
+          orderBy: [desc(task.createdAt)],
+          limit,
         });
 
         outputText = JSON.stringify(
@@ -270,12 +273,12 @@ export async function POST(request: Request) {
               description: t.description,
               status: t.status,
               points: t.points,
-              dueDate: t.dueDate ? t.dueDate.toISOString().split("T")[0] : null,
+              dueDate: t.dueDate ? String(t.dueDate).split("T")[0] : null,
               dueTime: t.dueTime,
               category: t.category?.name || "Sin categoría",
-              assignee: t.assignee?.name || "Sin asignar",
-              subtasksCount: t.subtasks.length,
-              completedSubtasks: t.subtasks.filter((s) => s.completed).length,
+              assignee: t.user_assignedTo?.name || "Sin asignar",
+              subtasksCount: t.subtasks?.length || 0,
+              completedSubtasks: t.subtasks?.filter((s) => s.completed).length || 0,
             })),
           },
           null,
@@ -287,44 +290,49 @@ export async function POST(request: Request) {
           return jsonRpcError(id, -32602, "El parámetro 'taskId' es obligatorio.");
         }
 
-        const task = await prisma.task.findFirst({
-          where: { id: taskId, tenantId },
-          include: {
+        const foundTask = await db.query.task.findFirst({
+          where: and(eq(task.id, taskId), eq(task.tenantId, tenantId)),
+          with: {
             category: true,
-            assignee: { select: { id: true, name: true, email: true } },
-            creator: { select: { id: true, name: true, email: true } },
-            subtasks: { orderBy: { order: "asc" } },
+            user_assignedTo: { columns: { id: true, name: true, email: true } },
+            user_createdByUserId: { columns: { id: true, name: true, email: true } },
+            subtasks: { orderBy: (st, { asc }) => [asc(st.order)] },
           },
         });
 
-        if (!task) {
+        if (!foundTask) {
           outputText = JSON.stringify({ error: "Tarea no encontrada en la organización." });
         } else {
-          outputText = JSON.stringify(task, null, 2);
+          const formatted = {
+            ...foundTask,
+            assignee: foundTask.user_assignedTo,
+            creator: foundTask.user_createdByUserId,
+          };
+          outputText = JSON.stringify(formatted, null, 2);
         }
       } else if (toolName === "list_categories") {
-        const categories = await prisma.category.findMany({
-          where: { tenantId },
-          select: { id: true, name: true, color: true },
-          orderBy: { name: "asc" },
+        const categories = await db.query.category.findMany({
+          where: eq(category.tenantId, tenantId),
+          columns: { id: true, name: true, color: true },
+          orderBy: [asc(category.name)],
         });
 
         outputText = JSON.stringify({ categories }, null, 2);
       } else if (toolName === "list_team_members") {
-        const members = await prisma.tenantUser.findMany({
-          where: { tenantId },
-          include: {
-            user: { select: { id: true, name: true, email: true } },
+        const members = await db.query.tenantUser.findMany({
+          where: eq(tenantUser.tenantId, tenantId),
+          with: {
+            user: { columns: { id: true, name: true, email: true } },
           },
-          orderBy: { createdAt: "asc" },
+          orderBy: [asc(tenantUser.createdAt)],
         });
 
         outputText = JSON.stringify(
           {
             members: members.map((m) => ({
-              id: m.user.id,
-              name: m.user.name,
-              email: m.user.email,
+              id: m.user?.id,
+              name: m.user?.name,
+              email: m.user?.email,
               role: m.role,
             })),
           },
@@ -332,44 +340,58 @@ export async function POST(request: Request) {
           2
         );
       } else if (toolName === "get_productivity_summary") {
-        const [userStats, pendingCount, overdueCount, completedTodayCount] = await Promise.all([
-          prisma.userStats.findUnique({
-            where: { userId_tenantId: { userId, tenantId } },
+        const todayMidnight = new Date();
+        todayMidnight.setHours(0, 0, 0, 0);
+
+        const [statsRow, pendingRows, overdueRows, completedTodayRows] = await Promise.all([
+          db.query.userStats.findFirst({
+            where: and(eq(userStats.userId, userId), eq(userStats.tenantId, tenantId)),
           }),
-          prisma.task.count({
-            where: {
-              tenantId,
-              status: { not: TaskStatus.DONE },
-              OR: [{ assignedTo: userId }, { createdByUserId: userId }],
-            },
-          }),
-          prisma.task.count({
-            where: {
-              tenantId,
-              dueDate: { lt: new Date() },
-              status: { not: TaskStatus.DONE },
-              OR: [{ assignedTo: userId }, { createdByUserId: userId }],
-            },
-          }),
-          prisma.task.count({
-            where: {
-              tenantId,
-              status: TaskStatus.DONE,
-              completedAt: {
-                gte: new Date(new Date().setHours(0, 0, 0, 0)),
-              },
-              OR: [{ assignedTo: userId }, { createdByUserId: userId }],
-            },
-          }),
+          db
+            .select({ count: sql<number>`count(*)::int` })
+            .from(task)
+            .where(
+              and(
+                eq(task.tenantId, tenantId),
+                ne(task.status, "DONE"),
+                or(eq(task.assignedTo, userId), eq(task.createdByUserId, userId))
+              )
+            ),
+          db
+            .select({ count: sql<number>`count(*)::int` })
+            .from(task)
+            .where(
+              and(
+                eq(task.tenantId, tenantId),
+                lt(task.dueDate, new Date().toISOString()),
+                ne(task.status, "DONE"),
+                or(eq(task.assignedTo, userId), eq(task.createdByUserId, userId))
+              )
+            ),
+          db
+            .select({ count: sql<number>`count(*)::int` })
+            .from(task)
+            .where(
+              and(
+                eq(task.tenantId, tenantId),
+                eq(task.status, "DONE"),
+                gte(task.completedAt, todayMidnight.toISOString()),
+                or(eq(task.assignedTo, userId), eq(task.createdByUserId, userId))
+              )
+            ),
         ]);
+
+        const pendingCount = pendingRows[0]?.count ?? 0;
+        const overdueCount = overdueRows[0]?.count ?? 0;
+        const completedTodayCount = completedTodayRows[0]?.count ?? 0;
 
         outputText = JSON.stringify(
           {
             user: { id: userId, name: user.name },
             stats: {
-              currentLevel: userStats?.currentLevel || 1,
-              currentStreak: userStats?.currentStreak || 0,
-              totalPoints: userStats?.totalPoints || 0,
+              currentLevel: statsRow?.currentLevel || 1,
+              currentStreak: statsRow?.currentStreak || 0,
+              totalPoints: statsRow?.totalPoints || 0,
               tasksPending: pendingCount,
               tasksOverdue: overdueCount,
               tasksCompletedToday: completedTodayCount,

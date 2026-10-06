@@ -1,11 +1,11 @@
 "use server";
 
 import { auth } from "@/auth";
-import { PrismaClient } from "@prisma/client";
+import { db } from "@/db";
+import { recurringTaskTemplate, recurringSubtaskTemplate, task } from "@/db/schema";
+import { eq, and, ne, desc } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { humanizeRRule } from "@/lib/recurrence";
-
-const prisma = new PrismaClient();
 
 export async function createRecurringTaskTemplate(data: {
   title: string;
@@ -24,28 +24,37 @@ export async function createRecurringTaskTemplate(data: {
   const user = session?.user as any;
   if (!user?.selectedTenantId) throw new Error("Unauthorized");
 
-  const template = await prisma.recurringTaskTemplate.create({
-    data: {
-      organizationId: user.selectedTenantId,
-      createdByUserId: user.id!,
-      title: data.title,
-      description: data.description,
-      categoryId: data.categoryId,
-      points: data.points,
-      assignedToUserId: data.assignedToUserId,
-      rrule: data.rrule,
-      startDate: data.startDate,
-      endDate: data.endDate,
-      dueTime: data.dueTime,
-      reminderMinutesBefore: data.reminderMinutesBefore,
-      subtaskTemplates: {
-        create: data.subtasks.map(st => ({
-          title: st.title,
-          order: st.order
-        }))
-      }
-    }
-  });
+  const templateId = crypto.randomUUID();
+  const now = new Date().toISOString();
+
+  const [template] = await db.insert(recurringTaskTemplate).values({
+    id: templateId,
+    organizationId: user.selectedTenantId,
+    createdByUserId: user.id!,
+    title: data.title,
+    description: data.description || null,
+    categoryId: data.categoryId || null,
+    points: data.points,
+    assignedToUserId: data.assignedToUserId || null,
+    rrule: data.rrule,
+    startDate: data.startDate.toISOString(),
+    endDate: data.endDate ? data.endDate.toISOString() : null,
+    dueTime: data.dueTime || null,
+    reminderMinutesBefore: data.reminderMinutesBefore || null,
+    createdAt: now,
+    updatedAt: now,
+  }).returning();
+
+  if (data.subtasks && data.subtasks.length > 0) {
+    await db.insert(recurringSubtaskTemplate).values(
+      data.subtasks.map((st) => ({
+        id: crypto.randomUUID(),
+        recurringTaskTemplateId: templateId,
+        title: st.title,
+        order: st.order,
+      }))
+    );
+  }
 
   // Call the cron logic specifically for this template to generate initial tasks immediately
   await fetch(`${process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'}/api/cron/generate-recurring-tasks`, {
@@ -71,50 +80,61 @@ export async function convertTaskToRecurring(taskId: string, rrule: string) {
   if (!user?.selectedTenantId) throw new Error("Unauthorized");
 
   // Fetch the task and verify tenant ownership
-  const task = await prisma.task.findUnique({
-    where: { id: taskId },
-    include: { subtasks: { orderBy: { order: "asc" } } }
-  });
-
-  if (!task || task.tenantId !== user.selectedTenantId) {
-    throw new Error("Task not found or unauthorized");
-  }
-
-  if (task.recurringTemplateId) {
-    throw new Error("Task is already part of a recurring series");
-  }
-
-  // Create the recurring template from the task's data
-  const template = await prisma.recurringTaskTemplate.create({
-    data: {
-      organizationId: task.tenantId,
-      createdByUserId: task.createdByUserId || user.id!,
-      title: task.title,
-      description: task.description,
-      categoryId: task.categoryId,
-      points: task.points,
-      assignedToUserId: task.assignedTo,
-      rrule,
-      startDate: new Date(),
-      dueTime: task.dueTime,
-      subtaskTemplates: {
-        create: task.subtasks.map((st, idx) => ({
-          title: st.title,
-          order: st.order ?? idx
-        }))
+  const foundTask = await db.query.task.findFirst({
+    where: and(eq(task.id, taskId), eq(task.tenantId, user.selectedTenantId)),
+    with: {
+      subtasks: {
+        orderBy: (s, { asc }) => [asc(s.order)]
       }
     }
   });
 
+  if (!foundTask) {
+    throw new Error("Task not found or unauthorized");
+  }
+
+  if (foundTask.recurringTemplateId) {
+    throw new Error("Task is already part of a recurring series");
+  }
+
+  const templateId = crypto.randomUUID();
+  const now = new Date().toISOString();
+
+  // Create the recurring template from the task's data
+  const [template] = await db.insert(recurringTaskTemplate).values({
+    id: templateId,
+    organizationId: foundTask.tenantId,
+    createdByUserId: foundTask.createdByUserId || user.id!,
+    title: foundTask.title,
+    description: foundTask.description || null,
+    categoryId: foundTask.categoryId || null,
+    points: foundTask.points,
+    assignedToUserId: foundTask.assignedTo || null,
+    rrule,
+    startDate: now,
+    dueTime: foundTask.dueTime || null,
+    createdAt: now,
+    updatedAt: now,
+  }).returning();
+
+  if (foundTask.subtasks && foundTask.subtasks.length > 0) {
+    await db.insert(recurringSubtaskTemplate).values(
+      foundTask.subtasks.map((st, idx) => ({
+        id: crypto.randomUUID(),
+        recurringTaskTemplateId: templateId,
+        title: st.title,
+        order: st.order ?? idx,
+      }))
+    );
+  }
+
   // Link the original task as the first generated instance
-  await prisma.task.update({
-    where: { id: taskId },
-    data: {
-      recurringTemplateId: template.id,
-      recurrenceOccurrenceDate: task.dueDate || new Date(),
-      isRecurring: true
-    }
-  });
+  await db.update(task).set({
+    recurringTemplateId: template.id,
+    recurrenceOccurrenceDate: foundTask.dueDate || now,
+    isRecurring: true,
+    updatedAt: now,
+  }).where(eq(task.id, taskId));
 
   // Trigger cron to generate future instances
   await fetch(`${process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'}/api/cron/generate-recurring-tasks`, {
@@ -134,24 +154,25 @@ export async function updateRecurringTaskTemplate(id: string, data: any) {
   if (!user?.selectedTenantId) throw new Error("Unauthorized");
 
   // Verify ownership/tenant
-  const template = await prisma.recurringTaskTemplate.findUnique({ where: { id } });
-  if (template?.organizationId !== user.selectedTenantId) throw new Error("Unauthorized");
-
-  await prisma.recurringTaskTemplate.update({
-    where: { id },
-    data: {
-      title: data.title,
-      description: data.description,
-      categoryId: data.categoryId,
-      points: data.points,
-      assignedToUserId: data.assignedToUserId,
-      dueTime: data.dueTime,
-      reminderMinutesBefore: data.reminderMinutesBefore,
-    }
+  const template = await db.query.recurringTaskTemplate.findFirst({
+    where: and(
+      eq(recurringTaskTemplate.id, id),
+      eq(recurringTaskTemplate.organizationId, user.selectedTenantId)
+    )
   });
-  
-  // Note: we don't modify already generated tasks based on Decisión #3.
+  if (!template) throw new Error("Unauthorized");
 
+  await db.update(recurringTaskTemplate).set({
+    title: data.title,
+    description: data.description,
+    categoryId: data.categoryId,
+    points: data.points,
+    assignedToUserId: data.assignedToUserId,
+    dueTime: data.dueTime,
+    reminderMinutesBefore: data.reminderMinutesBefore,
+    updatedAt: new Date().toISOString(),
+  }).where(eq(recurringTaskTemplate.id, id));
+  
   revalidatePath("/tasks");
   revalidatePath("/tasks/recurring");
 }
@@ -161,13 +182,18 @@ export async function pauseRecurringTaskTemplate(id: string) {
   const user = session?.user as any;
   if (!user?.selectedTenantId) throw new Error("Unauthorized");
 
-  const template = await prisma.recurringTaskTemplate.findUnique({ where: { id } });
-  if (template?.organizationId !== user.selectedTenantId) throw new Error("Unauthorized");
-
-  await prisma.recurringTaskTemplate.update({
-    where: { id },
-    data: { isActive: false }
+  const template = await db.query.recurringTaskTemplate.findFirst({
+    where: and(
+      eq(recurringTaskTemplate.id, id),
+      eq(recurringTaskTemplate.organizationId, user.selectedTenantId)
+    )
   });
+  if (!template) throw new Error("Unauthorized");
+
+  await db.update(recurringTaskTemplate).set({
+    isActive: false,
+    updatedAt: new Date().toISOString(),
+  }).where(eq(recurringTaskTemplate.id, id));
 
   revalidatePath("/tasks/recurring");
 }
@@ -177,13 +203,18 @@ export async function resumeRecurringTaskTemplate(id: string) {
   const user = session?.user as any;
   if (!user?.selectedTenantId) throw new Error("Unauthorized");
 
-  const template = await prisma.recurringTaskTemplate.findUnique({ where: { id } });
-  if (template?.organizationId !== user.selectedTenantId) throw new Error("Unauthorized");
-
-  await prisma.recurringTaskTemplate.update({
-    where: { id },
-    data: { isActive: true }
+  const template = await db.query.recurringTaskTemplate.findFirst({
+    where: and(
+      eq(recurringTaskTemplate.id, id),
+      eq(recurringTaskTemplate.organizationId, user.selectedTenantId)
+    )
   });
+  if (!template) throw new Error("Unauthorized");
+
+  await db.update(recurringTaskTemplate).set({
+    isActive: true,
+    updatedAt: new Date().toISOString(),
+  }).where(eq(recurringTaskTemplate.id, id));
 
   revalidatePath("/tasks/recurring");
 }
@@ -193,10 +224,15 @@ export async function deleteRecurringTaskTemplate(id: string) {
   const user = session?.user as any;
   if (!user?.selectedTenantId) throw new Error("Unauthorized");
 
-  const template = await prisma.recurringTaskTemplate.findUnique({ where: { id } });
-  if (template?.organizationId !== user.selectedTenantId) throw new Error("Unauthorized");
+  const template = await db.query.recurringTaskTemplate.findFirst({
+    where: and(
+      eq(recurringTaskTemplate.id, id),
+      eq(recurringTaskTemplate.organizationId, user.selectedTenantId)
+    )
+  });
+  if (!template) throw new Error("Unauthorized");
 
-  await prisma.recurringTaskTemplate.delete({ where: { id } });
+  await db.delete(recurringTaskTemplate).where(eq(recurringTaskTemplate.id, id));
 
   revalidatePath("/tasks/recurring");
 }
@@ -206,19 +242,23 @@ export async function getRecurringTaskTemplates() {
   const user = session?.user as any;
   if (!user?.selectedTenantId) return [];
 
-  const templates = await prisma.recurringTaskTemplate.findMany({
-    where: { organizationId: user.selectedTenantId },
-    include: {
+  const templates = await db.query.recurringTaskTemplate.findMany({
+    where: eq(recurringTaskTemplate.organizationId, user.selectedTenantId),
+    with: {
       category: true,
-      _count: {
-        select: { generatedTasks: { where: { status: { not: "DONE" } } } }
+      tasks: {
+        where: ne(task.status, "DONE"),
+        columns: { id: true }
       }
     },
-    orderBy: { createdAt: "desc" }
+    orderBy: [desc(recurringTaskTemplate.createdAt)]
   });
 
-  return templates.map(t => ({
+  return templates.map((t) => ({
     ...t,
+    _count: {
+      generatedTasks: t.tasks ? t.tasks.length : 0
+    },
     humanizedRRule: humanizeRRule(t.rrule)
   }));
 }

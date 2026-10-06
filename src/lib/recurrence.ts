@@ -1,13 +1,18 @@
-import { RRule, rrulestr } from "rrule";
-import { RecurringTaskTemplate } from "@prisma/client";
+import { RRule } from "rrule";
 
-export function parseRRule(rruleString: string, startDate: Date): RRule {
+export interface RecurringTaskTemplateLike {
+  rrule: string;
+  startDate: Date | string;
+  endDate?: Date | string | null;
+}
+
+export function parseRRule(rruleString: string, startDate: Date | string): RRule {
   const options = RRule.parseString(rruleString);
-  options.dtstart = startDate;
+  options.dtstart = typeof startDate === "string" ? new Date(startDate) : startDate;
   return new RRule(options);
 }
 
-export function getOccurrencesInRange(template: RecurringTaskTemplate, fromDate: Date, toDate: Date): Date[] {
+export function getOccurrencesInRange(template: RecurringTaskTemplateLike, fromDate: Date, toDate: Date): Date[] {
   const rrule = parseRRule(template.rrule, template.startDate);
   
   // RRule.between includes boundaries if inc=true
@@ -15,7 +20,8 @@ export function getOccurrencesInRange(template: RecurringTaskTemplate, fromDate:
 
   // Filter out if after endDate or exceeds maxOccurrences
   if (template.endDate) {
-    occurrences = occurrences.filter(date => date <= template.endDate!);
+    const end = typeof template.endDate === "string" ? new Date(template.endDate) : template.endDate;
+    occurrences = occurrences.filter((date: Date) => date <= end);
   }
 
   // maxOccurrences is usually handled natively if it was serialized into the rrule,

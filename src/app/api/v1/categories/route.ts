@@ -1,7 +1,5 @@
 import { authenticateApiKey, apiError, apiSuccess } from "@/lib/api-auth";
-import { PrismaClient } from "@prisma/client";
-
-const prisma = new PrismaClient();
+import { db } from "@/db";
 
 export async function GET(request: Request) {
   const authRes = await authenticateApiKey(request);
@@ -10,14 +8,14 @@ export async function GET(request: Request) {
   const { tenantId } = authRes.context;
 
   try {
-    const categories = await prisma.category.findMany({
-      where: { tenantId },
-      select: {
+    const categories = await db.query.category.findMany({
+      where: (c, { eq }) => eq(c.tenantId, tenantId),
+      columns: {
         id: true,
         name: true,
         color: true,
       },
-      orderBy: { name: "asc" },
+      orderBy: (c, { asc }) => [asc(c.name)],
     });
 
     return apiSuccess({ categories });

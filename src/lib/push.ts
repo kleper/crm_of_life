@@ -1,7 +1,7 @@
 import webpush from 'web-push';
-import { PrismaClient } from '@prisma/client';
-
-const prisma = new PrismaClient();
+import { db } from "@/db";
+import { pushSubscription } from "@/db/schema";
+import { eq } from "drizzle-orm";
 
 const publicVapidKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || '';
 const privateVapidKey = process.env.VAPID_PRIVATE_KEY || '';
@@ -22,8 +22,8 @@ export async function sendPushToUser(userId: string, payload: any) {
     return;
   }
 
-  const subscriptions = await prisma.pushSubscription.findMany({
-    where: { userId }
+  const subscriptions = await db.query.pushSubscription.findMany({
+    where: eq(pushSubscription.userId, userId)
   });
 
   if (subscriptions.length === 0) {
@@ -50,15 +50,17 @@ export async function sendPushToUser(userId: string, payload: any) {
         if (error.statusCode === 404 || error.statusCode === 410) {
           // Subscription expired or unsubscribed — clean it up
           console.log(`[Push] ✗ Subscription expired (${error.statusCode}), removing: ${sub.endpoint.slice(0, 60)}...`);
-          await prisma.pushSubscription.delete({
-            where: { endpoint: sub.endpoint }
-          }).catch((e) => console.error("[Push] Failed to delete expired subscription", e));
+          await db
+            .delete(pushSubscription)
+            .where(eq(pushSubscription.endpoint, sub.endpoint))
+            .catch((e) => console.error("[Push] Failed to delete expired subscription", e));
         } else if (error.statusCode === 403) {
           // VAPID key mismatch — subscription was created with different keys
           console.error(`[Push] ✗ VAPID key mismatch (403) for endpoint: ${sub.endpoint.slice(0, 60)}... — deleting stale subscription`);
-          await prisma.pushSubscription.delete({
-            where: { endpoint: sub.endpoint }
-          }).catch((e) => console.error("[Push] Failed to delete mismatched subscription", e));
+          await db
+            .delete(pushSubscription)
+            .where(eq(pushSubscription.endpoint, sub.endpoint))
+            .catch((e) => console.error("[Push] Failed to delete mismatched subscription", e));
         } else {
           console.error(`[Push] ✗ Error sending to ${sub.endpoint.slice(0, 60)}...:`, error.statusCode || error.message);
         }
@@ -66,7 +68,7 @@ export async function sendPushToUser(userId: string, payload: any) {
     })
   );
 
-  const succeeded = results.filter(r => r.status === 'fulfilled').length;
-  const failed = results.filter(r => r.status === 'rejected').length;
+  const succeeded = results.filter((r) => r.status === 'fulfilled').length;
+  const failed = results.filter((r) => r.status === 'rejected').length;
   console.log(`[Push] Results: ${succeeded} sent, ${failed} failed`);
 }

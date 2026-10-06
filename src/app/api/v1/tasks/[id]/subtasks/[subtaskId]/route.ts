@@ -1,7 +1,7 @@
 import { authenticateApiKey, apiError, apiSuccess } from "@/lib/api-auth";
-import { PrismaClient } from "@prisma/client";
-
-const prisma = new PrismaClient();
+import { db } from "@/db";
+import { subtask } from "@/db/schema";
+import { and, eq } from "drizzle-orm";
 
 interface RouteContext {
   params: Promise<{ id: string; subtaskId: string }>;
@@ -15,16 +15,16 @@ export async function PATCH(request: Request, { params }: RouteContext) {
   const { id, subtaskId } = await params;
 
   try {
-    const task = await prisma.task.findFirst({
-      where: { id, tenantId },
+    const foundTask = await db.query.task.findFirst({
+      where: (t, { and, eq }) => and(eq(t.id, id), eq(t.tenantId, tenantId)),
     });
 
-    if (!task) {
+    if (!foundTask) {
       return apiError("Tarea no encontrada en la organización.", 404);
     }
 
-    const existingSubtask = await prisma.subtask.findFirst({
-      where: { id: subtaskId, taskId: id },
+    const existingSubtask = await db.query.subtask.findFirst({
+      where: (st, { and, eq }) => and(eq(st.id, subtaskId), eq(st.taskId, id)),
     });
 
     if (!existingSubtask) {
@@ -56,7 +56,7 @@ export async function PATCH(request: Request, { params }: RouteContext) {
         if (isNaN(d.getTime())) {
           return apiError("Formato de fecha 'dueDate' inválido.", 400);
         }
-        updateData.dueDate = d;
+        updateData.dueDate = d.toISOString();
       }
     }
 
@@ -64,7 +64,7 @@ export async function PATCH(request: Request, { params }: RouteContext) {
       const isCompleted = Boolean(completed);
       updateData.completed = isCompleted;
       if (isCompleted && !existingSubtask.completed) {
-        updateData.completedAt = new Date();
+        updateData.completedAt = new Date().toISOString();
         updateData.completedByUserId = userId;
       } else if (!isCompleted && existingSubtask.completed) {
         updateData.completedAt = null;
@@ -72,10 +72,11 @@ export async function PATCH(request: Request, { params }: RouteContext) {
       }
     }
 
-    const updatedSubtask = await prisma.subtask.update({
-      where: { id: subtaskId },
-      data: updateData,
-    });
+    const [updatedSubtask] = await db
+      .update(subtask)
+      .set(updateData)
+      .where(eq(subtask.id, subtaskId))
+      .returning();
 
     return apiSuccess({ subtask: updatedSubtask });
   } catch (error) {
@@ -92,25 +93,23 @@ export async function DELETE(request: Request, { params }: RouteContext) {
   const { id, subtaskId } = await params;
 
   try {
-    const task = await prisma.task.findFirst({
-      where: { id, tenantId },
+    const foundTask = await db.query.task.findFirst({
+      where: (t, { and, eq }) => and(eq(t.id, id), eq(t.tenantId, tenantId)),
     });
 
-    if (!task) {
+    if (!foundTask) {
       return apiError("Tarea no encontrada en la organización.", 404);
     }
 
-    const existingSubtask = await prisma.subtask.findFirst({
-      where: { id: subtaskId, taskId: id },
+    const existingSubtask = await db.query.subtask.findFirst({
+      where: (st, { and, eq }) => and(eq(st.id, subtaskId), eq(st.taskId, id)),
     });
 
     if (!existingSubtask) {
       return apiError("Subtarea no encontrada.", 404);
     }
 
-    await prisma.subtask.delete({
-      where: { id: subtaskId },
-    });
+    await db.delete(subtask).where(and(eq(subtask.id, subtaskId), eq(subtask.taskId, id)));
 
     return apiSuccess({
       success: true,

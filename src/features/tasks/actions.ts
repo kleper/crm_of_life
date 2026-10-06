@@ -1,12 +1,24 @@
 "use server"
 
 import { auth } from "@/auth"
-import { PrismaClient, TaskStatus, ThresholdType } from "@prisma/client"
+import { db } from "@/db"
+import {
+  task,
+  subtask,
+  taskCollaborator,
+  user,
+  tenantUser,
+  userStats,
+  achievement,
+  userAchievement,
+  notification,
+  category,
+  TaskStatus
+} from "@/db/schema"
+import { eq, and, or, inArray, notInArray, sql, desc } from "drizzle-orm"
 import { revalidatePath } from "next/cache"
-import { calculateLevel } from "@/lib/gamification"
+import { calculateLevel, awardCollaborationPoints } from "@/lib/gamification"
 import { sendPushToUser } from "@/lib/push"
-
-const prisma = new PrismaClient()
 
 export async function getTasksForCurrentUser() {
   const session = await auth()
@@ -16,8 +28,6 @@ export async function getTasksForCurrentUser() {
   }
 
   const currentTenantId = (session.user as any).selectedTenantId
-  const currentTenantRole = (session.user as any).selectedTenantRole
-  const isSuperAdmin = (session.user as any).isSuperAdmin
   const userId = session.user.id as string
 
   if (!currentTenantId) {
@@ -28,33 +38,49 @@ export async function getTasksForCurrentUser() {
   // - Assigned to them
   // - Created by them
   // - They are a collaborator on
-  let whereClause: any = {
-    tenantId: currentTenantId,
-    OR: [
-      { assignedTo: userId },
-      { createdByUserId: userId },
-      { collaborators: { some: { userId: userId } } }
-    ]
-  }
+  const collabRows = await db
+    .select({ taskId: taskCollaborator.taskId })
+    .from(taskCollaborator)
+    .where(eq(taskCollaborator.userId, userId));
+  const collabTaskIds = collabRows.map((r) => r.taskId);
 
-  const tasks = await prisma.task.findMany({
-    where: whereClause,
-    include: {
+  const userCondition = collabTaskIds.length > 0
+    ? or(
+        eq(task.assignedTo, userId),
+        eq(task.createdByUserId, userId),
+        inArray(task.id, collabTaskIds)
+      )
+    : or(
+        eq(task.assignedTo, userId),
+        eq(task.createdByUserId, userId)
+      );
+
+  const tasks = await db.query.task.findMany({
+    where: and(eq(task.tenantId, currentTenantId), userCondition),
+    with: {
       category: true,
-      assignee: {
-        select: { id: true, name: true, image: true }
+      user_assignedTo: {
+        columns: { id: true, name: true, image: true }
       },
-      collaborators: {
-        include: { user: { select: { id: true, name: true, image: true } } }
+      taskCollaborators: {
+        with: { user: { columns: { id: true, name: true, image: true } } }
       },
       subtasks: {
-        orderBy: { createdAt: 'asc' }
+        orderBy: (s, { asc }) => [asc(s.createdAt)]
       }
     },
-    orderBy: { createdAt: 'desc' }
-  })
+    orderBy: [desc(task.createdAt)]
+  });
 
-  return tasks
+  return tasks.map((t) => ({
+    ...t,
+    assignee: t.user_assignedTo,
+    collaborators: (t.taskCollaborators || []).map((tc) => ({
+      ...tc,
+      user: tc.user
+    })),
+    subtasks: t.subtasks || []
+  }));
 }
 
 export async function getCategories() {
@@ -63,9 +89,9 @@ export async function getCategories() {
   const currentTenantId = (session.user as any).selectedTenantId
   if (!currentTenantId) return []
 
-  return await prisma.category.findMany({
-    where: { tenantId: currentTenantId }
-  })
+  return await db.query.category.findMany({
+    where: eq(category.tenantId, currentTenantId)
+  });
 }
 
 export async function createTask(formData: FormData) {
@@ -96,59 +122,61 @@ export async function createTask(formData: FormData) {
 
   let assignedTo = userId
   if (assignedToRaw && assignedToRaw !== userId) {
-    const targetMember = await prisma.tenantUser.findUnique({
-      where: {
-        tenantId_userId: {
-          tenantId: currentTenantId,
-          userId: assignedToRaw
-        }
-      }
-    })
+    const targetMember = await db.query.tenantUser.findFirst({
+      where: and(
+        eq(tenantUser.tenantId, currentTenantId),
+        eq(tenantUser.userId, assignedToRaw)
+      )
+    });
     if (targetMember) {
       assignedTo = assignedToRaw
     }
   }
 
-  const task = await prisma.task.create({
-    data: {
-      title,
-      description,
-      points,
-      status: "TODO",
-      tenantId: currentTenantId,
-      createdByUserId: userId,
-      assignedTo,
-      categoryId: categoryId || null,
-      dueDate: dueDateStr ? new Date(dueDateStr) : null,
-      dueTime: dueTime || null,
-    }
-  })
+  const taskId = crypto.randomUUID();
+  const now = new Date().toISOString();
+
+  const [newTask] = await db.insert(task).values({
+    id: taskId,
+    title,
+    description: description || null,
+    points,
+    status: "TODO",
+    tenantId: currentTenantId,
+    createdByUserId: userId,
+    assignedTo,
+    categoryId: categoryId || null,
+    dueDate: dueDateStr ? new Date(dueDateStr).toISOString() : null,
+    dueTime: dueTime || null,
+    createdAt: now,
+    updatedAt: now,
+  }).returning();
 
   // Enviar Notificación Push e In-App si se asigna a otro usuario
-  if (task.assignedTo && task.assignedTo !== userId) {
-    const creator = await prisma.user.findUnique({
-      where: { id: userId },
-      select: { name: true }
-    })
-    const creatorName = creator?.name || "Un compañero"
+  if (newTask.assignedTo && newTask.assignedTo !== userId) {
+    const creator = await db.query.user.findFirst({
+      where: eq(user.id, userId),
+      columns: { name: true }
+    });
+    const creatorName = creator?.name || "Un compañero";
 
-    await prisma.notification.create({
-      data: {
-        userId: task.assignedTo,
-        organizationId: currentTenantId,
-        type: "TASK_DUE_SOON",
-        title: "📌 Nueva Tarea Asignada",
-        body: `${creatorName} te asignó: ${task.title}`,
-        link: "/tasks"
-      }
-    }).catch(console.error)
+    await db.insert(notification).values({
+      id: crypto.randomUUID(),
+      userId: newTask.assignedTo,
+      organizationId: currentTenantId,
+      type: "TASK_DUE_SOON",
+      title: "📌 Nueva Tarea Asignada",
+      body: `${creatorName} te asignó: ${newTask.title}`,
+      link: "/tasks",
+      createdAt: now,
+    }).catch(console.error);
 
-    await sendPushToUser(task.assignedTo, {
+    await sendPushToUser(newTask.assignedTo, {
       title: "📌 Nueva Tarea Asignada", 
-      body: `${creatorName} te asignó: ${task.title}`, 
+      body: `${creatorName} te asignó: ${newTask.title}`, 
       link: "/tasks",
       soundType: "default"
-    }).catch(console.error)
+    }).catch(console.error);
   }
 
   revalidatePath("/tasks")
@@ -173,52 +201,55 @@ export async function updateTaskStatus(taskId: string, newStatus: TaskStatus): P
   if (!currentTenantId) throw new Error("No organization selected")
 
   // Find task to ensure it belongs to the tenant
-  const task = await prisma.task.findUnique({
-    where: { id: taskId }
-  })
+  const foundTask = await db.query.task.findFirst({
+    where: and(eq(task.id, taskId), eq(task.tenantId, currentTenantId))
+  });
 
-  if (!task || task.tenantId !== currentTenantId) {
+  if (!foundTask) {
     throw new Error("Task not found or unauthorized")
   }
 
-  const isTransitioningToDone = newStatus === "DONE" && task.status !== "DONE"
-  const isTransitioningFromDone = task.status === "DONE" && newStatus !== "DONE"
+  const isTransitioningToDone = newStatus === "DONE" && foundTask.status !== "DONE"
+  const isTransitioningFromDone = foundTask.status === "DONE" && newStatus !== "DONE"
+
+  const now = new Date().toISOString();
 
   // Update task
-  await prisma.task.update({
-    where: { id: taskId },
-    data: {
-      status: newStatus,
-      completedAt: newStatus === "DONE" ? new Date() : null
-    }
-  })
+  await db.update(task).set({
+    status: newStatus,
+    completedAt: newStatus === "DONE" ? now : null,
+    updatedAt: now,
+  }).where(eq(task.id, taskId));
 
   let result: GamificationResult | null = null;
 
   if (isTransitioningToDone || isTransitioningFromDone) {
     // Get user stats
-    let userStats = await prisma.userStats.findUnique({
-      where: { userId_tenantId: { userId, tenantId: currentTenantId } }
-    })
+    let userStatsRecord = await db.query.userStats.findFirst({
+      where: and(eq(userStats.userId, userId), eq(userStats.tenantId, currentTenantId))
+    });
 
-    if (!userStats) {
-      userStats = await prisma.userStats.create({
-        data: { userId, tenantId: currentTenantId }
-      })
+    if (!userStatsRecord) {
+      const [newStats] = await db.insert(userStats).values({
+        id: crypto.randomUUID(),
+        userId,
+        tenantId: currentTenantId,
+      }).returning();
+      userStatsRecord = newStats;
     }
 
-    let newPoints = userStats.totalPoints;
-    let newLevel = userStats.currentLevel;
-    let newStreak = userStats.currentStreak;
-    let longestStreak = userStats.longestStreak;
-    let lastCompletionDate = userStats.lastCompletionDate;
+    let newPoints = userStatsRecord.totalPoints;
+    let newLevel = userStatsRecord.currentLevel;
+    let newStreak = userStatsRecord.currentStreak;
+    let longestStreak = userStatsRecord.longestStreak;
+    let lastCompletionDate: string | null = userStatsRecord.lastCompletionDate;
     let levelUp = false;
 
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
     if (isTransitioningToDone) {
-      newPoints += task.points;
+      newPoints += foundTask.points;
       
       const calcLevel = calculateLevel(newPoints);
       if (calcLevel > newLevel) {
@@ -246,45 +277,49 @@ export async function updateTaskStatus(taskId: string, newStatus: TaskStatus): P
         newStreak = 1;
       }
       
-      lastCompletionDate = new Date();
+      lastCompletionDate = new Date().toISOString();
       if (newStreak > longestStreak) {
         longestStreak = newStreak;
       }
 
     } else if (isTransitioningFromDone) {
       // Revert points, but do not touch streak logic (too complex to revert reliably)
-      newPoints = Math.max(0, newPoints - task.points);
+      newPoints = Math.max(0, newPoints - foundTask.points);
       newLevel = calculateLevel(newPoints);
     }
 
     // Save stats
-    const updatedStats = await prisma.userStats.update({
-      where: { id: userStats.id },
-      data: {
-        totalPoints: newPoints,
-        currentLevel: newLevel,
-        currentStreak: newStreak,
-        longestStreak,
-        lastCompletionDate
-      }
-    })
+    await db.update(userStats).set({
+      totalPoints: newPoints,
+      currentLevel: newLevel,
+      currentStreak: newStreak,
+      longestStreak,
+      lastCompletionDate,
+    }).where(eq(userStats.id, userStatsRecord.id));
 
     // Check Achievements if transitioning to DONE
     const unlockedAchievementsList: Array<{title: string, icon: string}> = [];
     if (isTransitioningToDone) {
       // Fetch all achievements
-      const allAchievements = await prisma.achievement.findMany()
+      const allAchievements = await db.query.achievement.findMany();
       
       // Fetch user's unlocked achievements for this tenant
-      const unlocked = await prisma.userAchievement.findMany({
-        where: { userId, tenantId: currentTenantId }
-      })
-      const unlockedIds = new Set(unlocked.map(u => u.achievementId))
+      const unlocked = await db.query.userAchievement.findMany({
+        where: and(eq(userAchievement.userId, userId), eq(userAchievement.tenantId, currentTenantId))
+      });
+      const unlockedIds = new Set(unlocked.map((u) => u.achievementId));
 
       // Determine total completed tasks
-      const totalTasks = await prisma.task.count({
-        where: { tenantId: currentTenantId, createdByUserId: userId, status: "DONE" }
-      })
+      const [{ count: totalTasks }] = await db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(task)
+        .where(
+          and(
+            eq(task.tenantId, currentTenantId),
+            eq(task.createdByUserId, userId),
+            eq(task.status, "DONE")
+          )
+        );
 
       for (const ach of allAchievements) {
         if (unlockedIds.has(ach.id)) continue;
@@ -295,13 +330,13 @@ export async function updateTaskStatus(taskId: string, newStatus: TaskStatus): P
         if (ach.thresholdType === "STREAK_DAYS" && newStreak >= ach.thresholdValue) thresholdMet = true;
 
         if (thresholdMet) {
-          await prisma.userAchievement.create({
-            data: {
-              userId,
-              tenantId: currentTenantId,
-              achievementId: ach.id
-            }
-          })
+          await db.insert(userAchievement).values({
+            id: crypto.randomUUID(),
+            userId,
+            tenantId: currentTenantId,
+            achievementId: ach.id,
+            unlockedAt: now,
+          });
           unlockedAchievementsList.push({ title: ach.title, icon: ach.icon });
         }
       }
@@ -312,8 +347,8 @@ export async function updateTaskStatus(taskId: string, newStatus: TaskStatus): P
         unlockedAchievements: unlockedAchievementsList,
         levelUp,
         newLevel,
-        pointsEarned: task.points
-      }
+        pointsEarned: foundTask.points
+      };
     }
   }
 
@@ -330,12 +365,14 @@ export async function deleteTask(taskId: string) {
   const currentTenantId = (session.user as any).selectedTenantId
   if (!currentTenantId) throw new Error("No organization selected")
 
-  const task = await prisma.task.findUnique({ where: { id: taskId } })
-  if (!task || task.tenantId !== currentTenantId) {
+  const foundTask = await db.query.task.findFirst({
+    where: and(eq(task.id, taskId), eq(task.tenantId, currentTenantId))
+  });
+  if (!foundTask) {
     throw new Error("Task not found or unauthorized")
   }
 
-  await prisma.task.delete({ where: { id: taskId } })
+  await db.delete(task).where(eq(task.id, taskId));
 
   revalidatePath("/tasks")
   revalidatePath("/dashboard")
@@ -350,18 +387,21 @@ export async function getUserStats() {
 
   const userId = session.user.id as string
 
-  let stats = await prisma.userStats.findUnique({
-    where: { userId_tenantId: { userId, tenantId: currentTenantId } }
-  })
+  let stats = await db.query.userStats.findFirst({
+    where: and(eq(userStats.userId, userId), eq(userStats.tenantId, currentTenantId))
+  });
 
   // Ensure default stats
   if (!stats) {
-    stats = await prisma.userStats.create({
-      data: { userId, tenantId: currentTenantId }
-    })
+    const [newStats] = await db.insert(userStats).values({
+      id: crypto.randomUUID(),
+      userId,
+      tenantId: currentTenantId,
+    }).returning();
+    stats = newStats;
   }
 
-  return stats
+  return stats;
 }
 
 export async function updateTask(taskId: string, data: { title?: string; description?: string; categoryId?: string; points?: number; dueDate?: string; dueTime?: string; status?: TaskStatus; assignedTo?: string }) {
@@ -372,13 +412,15 @@ export async function updateTask(taskId: string, data: { title?: string; descrip
   const currentUserId = session.user.id as string
   if (!currentTenantId) throw new Error("No organization selected")
 
-  const task = await prisma.task.findUnique({ where: { id: taskId } })
-  if (!task || task.tenantId !== currentTenantId) {
+  const foundTask = await db.query.task.findFirst({
+    where: and(eq(task.id, taskId), eq(task.tenantId, currentTenantId))
+  });
+  if (!foundTask) {
     throw new Error("Task not found or unauthorized")
   }
 
   // Si cambia el estado a DONE o vuelve de DONE, usamos updateTaskStatus para aprovechar la gamificación
-  if (data.status && data.status !== task.status) {
+  if (data.status && data.status !== foundTask.status) {
     await updateTaskStatus(taskId, data.status);
     delete data.status; // Remove it so we don't double update, or just continue updating the rest
   }
@@ -386,45 +428,43 @@ export async function updateTask(taskId: string, data: { title?: string; descrip
   // Update rest of fields
   const updateData: any = { ...data };
   if (updateData.dueDate) {
-    updateData.dueDate = new Date(updateData.dueDate);
+    updateData.dueDate = new Date(updateData.dueDate).toISOString();
   }
   if (updateData.categoryId === "") {
     updateData.categoryId = null;
   }
 
   // Si cambia el usuario asignado
-  if (data.assignedTo && data.assignedTo !== task.assignedTo) {
-    const targetMember = await prisma.tenantUser.findUnique({
-      where: {
-        tenantId_userId: {
-          tenantId: currentTenantId,
-          userId: data.assignedTo
-        }
-      }
+  if (data.assignedTo && data.assignedTo !== foundTask.assignedTo) {
+    const targetMember = await db.query.tenantUser.findFirst({
+      where: and(
+        eq(tenantUser.tenantId, currentTenantId),
+        eq(tenantUser.userId, data.assignedTo)
+      )
     });
 
     if (targetMember) {
       if (data.assignedTo !== currentUserId) {
-        const actor = await prisma.user.findUnique({
-          where: { id: currentUserId },
-          select: { name: true }
+        const actor = await db.query.user.findFirst({
+          where: eq(user.id, currentUserId),
+          columns: { name: true }
         });
         const actorName = actor?.name || "Un compañero";
 
-        await prisma.notification.create({
-          data: {
-            userId: data.assignedTo,
-            organizationId: currentTenantId,
-            type: "TASK_DUE_SOON",
-            title: "📌 Nueva Tarea Asignada",
-            body: `${actorName} te asignó: ${data.title || task.title}`,
-            link: "/tasks"
-          }
+        await db.insert(notification).values({
+          id: crypto.randomUUID(),
+          userId: data.assignedTo,
+          organizationId: currentTenantId,
+          type: "TASK_DUE_SOON",
+          title: "📌 Nueva Tarea Asignada",
+          body: `${actorName} te asignó: ${data.title || foundTask.title}`,
+          link: "/tasks",
+          createdAt: new Date().toISOString(),
         }).catch(console.error);
 
         await sendPushToUser(data.assignedTo, {
           title: "📌 Nueva Tarea Asignada",
-          body: `${actorName} te asignó: ${data.title || task.title}`,
+          body: `${actorName} te asignó: ${data.title || foundTask.title}`,
           link: "/tasks",
           soundType: "default"
         }).catch(console.error);
@@ -435,10 +475,8 @@ export async function updateTask(taskId: string, data: { title?: string; descrip
   }
 
   if (Object.keys(updateData).length > 0) {
-    await prisma.task.update({
-      where: { id: taskId },
-      data: updateData
-    });
+    updateData.updatedAt = new Date().toISOString();
+    await db.update(task).set(updateData).where(eq(task.id, taskId));
   }
 
   revalidatePath("/tasks")
@@ -452,19 +490,22 @@ export async function addSubtask(taskId: string, title: string, dueDate?: string
   const currentTenantId = (session.user as any).selectedTenantId
   if (!currentTenantId) throw new Error("No organization selected")
 
-  const task = await prisma.task.findUnique({ where: { id: taskId }, include: { subtasks: true } })
-  if (!task || task.tenantId !== currentTenantId) {
+  const foundTask = await db.query.task.findFirst({
+    where: and(eq(task.id, taskId), eq(task.tenantId, currentTenantId)),
+    with: { subtasks: true }
+  });
+  if (!foundTask) {
     throw new Error("Task not found or unauthorized")
   }
 
-  const order = task.subtasks.length;
-  await prisma.subtask.create({
-    data: {
-      taskId,
-      title,
-      order,
-      dueDate: dueDate ? new Date(dueDate) : null
-    }
+  const order = foundTask.subtasks?.length || 0;
+  await db.insert(subtask).values({
+    id: crypto.randomUUID(),
+    taskId,
+    title,
+    order,
+    dueDate: dueDate ? new Date(dueDate).toISOString() : null,
+    createdAt: new Date().toISOString(),
   });
 
   revalidatePath("/tasks")
@@ -475,23 +516,21 @@ export async function updateSubtaskDueDate(subtaskId: string, dueDate: string | 
   if (!session?.user) throw new Error("Unauthorized")
 
   const currentTenantId = (session.user as any).selectedTenantId
-  const subtask = await prisma.subtask.findUnique({ where: { id: subtaskId }, include: { task: true } })
+  const foundSubtask = await db.query.subtask.findFirst({
+    where: eq(subtask.id, subtaskId),
+    with: { task: true }
+  });
   
-  if (!subtask || subtask.task.tenantId !== currentTenantId) {
+  if (!foundSubtask || foundSubtask.task?.tenantId !== currentTenantId) {
     throw new Error("Subtask not found or unauthorized")
   }
 
-  await prisma.subtask.update({
-    where: { id: subtaskId },
-    data: {
-      dueDate: dueDate ? new Date(dueDate) : null
-    }
-  });
+  await db.update(subtask).set({
+    dueDate: dueDate ? new Date(dueDate).toISOString() : null
+  }).where(eq(subtask.id, subtaskId));
 
   revalidatePath("/tasks")
 }
-
-import { awardCollaborationPoints } from "@/lib/gamification";
 
 export async function toggleSubtask(subtaskId: string) {
   const session = await auth()
@@ -500,29 +539,29 @@ export async function toggleSubtask(subtaskId: string) {
   const currentTenantId = (session.user as any).selectedTenantId
   const currentUserId = session.user.id as string
 
-  const subtask = await prisma.subtask.findUnique({ where: { id: subtaskId }, include: { task: true } })
+  const foundSubtask = await db.query.subtask.findFirst({
+    where: eq(subtask.id, subtaskId),
+    with: { task: true }
+  });
   
-  if (!subtask || subtask.task.tenantId !== currentTenantId) {
+  if (!foundSubtask || foundSubtask.task?.tenantId !== currentTenantId) {
     throw new Error("Subtask not found or unauthorized")
   }
 
-  const newStatus = !subtask.completed;
+  const newStatus = !foundSubtask.completed;
 
   // Reparto de puntos: Bono de colaboración de 2 puntos
-  if (newStatus && !subtask.completed) {
+  if (newStatus && !foundSubtask.completed) {
     await awardCollaborationPoints(currentUserId, currentTenantId, 2);
-  } else if (!newStatus && subtask.completed && subtask.completedByUserId) {
-    await awardCollaborationPoints(subtask.completedByUserId, currentTenantId, -2);
+  } else if (!newStatus && foundSubtask.completed && foundSubtask.completedByUserId) {
+    await awardCollaborationPoints(foundSubtask.completedByUserId, currentTenantId, -2);
   }
 
-  await prisma.subtask.update({
-    where: { id: subtaskId },
-    data: {
-      completed: newStatus,
-      completedAt: newStatus ? new Date() : null,
-      completedByUserId: newStatus ? currentUserId : null
-    }
-  });
+  await db.update(subtask).set({
+    completed: newStatus,
+    completedAt: newStatus ? new Date().toISOString() : null,
+    completedByUserId: newStatus ? currentUserId : null
+  }).where(eq(subtask.id, subtaskId));
 
   revalidatePath("/tasks")
 }
@@ -534,76 +573,90 @@ export async function assignTaskCollaborators(taskId: string, userIds: string[])
   const currentTenantId = (session.user as any).selectedTenantId
   const currentUserId = session.user.id as string
 
-  const task = await prisma.task.findUnique({ where: { id: taskId } })
-  if (!task || task.tenantId !== currentTenantId) {
+  const foundTask = await db.query.task.findFirst({
+    where: and(eq(task.id, taskId), eq(task.tenantId, currentTenantId))
+  });
+  if (!foundTask) {
     throw new Error("Task not found or unauthorized")
   }
 
-  const tenantUser = await prisma.tenantUser.findUnique({
-    where: { tenantId_userId: { tenantId: currentTenantId, userId: currentUserId } }
+  const tenantUserRow = await db.query.tenantUser.findFirst({
+    where: and(
+      eq(tenantUser.tenantId, currentTenantId),
+      eq(tenantUser.userId, currentUserId)
+    )
   });
-  const isTenantAdmin = tenantUser?.role === "TENANT_ADMIN" || (session.user as any).isSuperAdmin;
-  const isOwner = task.createdByUserId === currentUserId || task.assignedTo === currentUserId;
+  const isTenantAdmin = tenantUserRow?.role === "TENANT_ADMIN" || (session.user as any).isSuperAdmin;
+  const isOwner = foundTask.createdByUserId === currentUserId || foundTask.assignedTo === currentUserId;
 
   if (!isTenantAdmin && !isOwner) {
     throw new Error("No tienes permisos para modificar los colaboradores de esta tarea");
   }
 
-  const validUsers = await prisma.tenantUser.findMany({
-    where: {
-      tenantId: currentTenantId,
-      userId: { in: userIds }
-    }
-  });
+  const validUsers = userIds.length > 0
+    ? await db.query.tenantUser.findMany({
+        where: and(
+          eq(tenantUser.tenantId, currentTenantId),
+          inArray(tenantUser.userId, userIds)
+        )
+      })
+    : [];
 
   if (validUsers.length !== userIds.length) {
     throw new Error("Algunos usuarios no pertenecen a la organización actual");
   }
 
-  await prisma.taskCollaborator.deleteMany({
-    where: {
-      taskId: taskId,
-      userId: { notIn: userIds }
-    }
-  });
+  if (userIds.length === 0) {
+    await db.delete(taskCollaborator).where(eq(taskCollaborator.taskId, taskId));
+  } else {
+    await db.delete(taskCollaborator).where(
+      and(
+        eq(taskCollaborator.taskId, taskId),
+        notInArray(taskCollaborator.userId, userIds)
+      )
+    );
+  }
 
-  const existingCollaborators = await prisma.taskCollaborator.findMany({
-    where: { taskId: taskId }
+  const existingCollaborators = await db.query.taskCollaborator.findMany({
+    where: eq(taskCollaborator.taskId, taskId)
   });
-  const existingIds = existingCollaborators.map(c => c.userId);
+  const existingIds = existingCollaborators.map((c) => c.userId);
 
-  const toAdd = userIds.filter(id => !existingIds.includes(id));
+  const toAdd = userIds.filter((id) => !existingIds.includes(id));
 
   if (toAdd.length > 0) {
-    await prisma.taskCollaborator.createMany({
-      data: toAdd.map(userId => ({
-        taskId: taskId,
-        userId: userId
+    const now = new Date().toISOString();
+    await db.insert(taskCollaborator).values(
+      toAdd.map((userId) => ({
+        id: crypto.randomUUID(),
+        taskId,
+        userId,
+        addedAt: now,
       }))
-    });
+    );
 
-    const actor = await prisma.user.findUnique({
-      where: { id: currentUserId },
-      select: { name: true }
+    const actor = await db.query.user.findFirst({
+      where: eq(user.id, currentUserId),
+      columns: { name: true }
     });
     const actorName = actor?.name || "Un compañero";
 
     for (const newUserId of toAdd) {
       if (newUserId !== currentUserId) {
-        await prisma.notification.create({
-          data: {
-            userId: newUserId,
-            organizationId: currentTenantId,
-            type: "TASK_DUE_SOON",
-            title: "👥 Asignado como Colaborador",
-            body: `${actorName} te añadió como colaborador en: ${task.title}`,
-            link: "/tasks"
-          }
+        await db.insert(notification).values({
+          id: crypto.randomUUID(),
+          userId: newUserId,
+          organizationId: currentTenantId,
+          type: "TASK_DUE_SOON",
+          title: "👥 Asignado como Colaborador",
+          body: `${actorName} te añadió como colaborador en: ${foundTask.title}`,
+          link: "/tasks",
+          createdAt: now,
         }).catch(console.error);
 
         await sendPushToUser(newUserId, {
           title: "👥 Asignado como Colaborador",
-          body: `${actorName} te añadió como colaborador en: ${task.title}`,
+          body: `${actorName} te añadió como colaborador en: ${foundTask.title}`,
           link: "/tasks",
           soundType: "default"
         }).catch(console.error);
@@ -620,27 +673,30 @@ export async function assignSubtask(subtaskId: string, userId: string | null) {
   if (!session?.user) throw new Error("Unauthorized")
 
   const currentTenantId = (session.user as any).selectedTenantId
-  const subtask = await prisma.subtask.findUnique({ where: { id: subtaskId }, include: { task: true } })
+  const foundSubtask = await db.query.subtask.findFirst({
+    where: eq(subtask.id, subtaskId),
+    with: { task: true }
+  });
   
-  if (!subtask || subtask.task.tenantId !== currentTenantId) {
+  if (!foundSubtask || foundSubtask.task?.tenantId !== currentTenantId) {
     throw new Error("Subtask not found or unauthorized")
   }
 
   if (userId) {
-    const isCollaborator = await prisma.taskCollaborator.findUnique({
-      where: { taskId_userId: { taskId: subtask.taskId, userId } }
+    const isCollaborator = await db.query.taskCollaborator.findFirst({
+      where: and(
+        eq(taskCollaborator.taskId, foundSubtask.taskId),
+        eq(taskCollaborator.userId, userId)
+      )
     });
-    if (!isCollaborator && subtask.task.assignedTo !== userId) {
+    if (!isCollaborator && foundSubtask.task?.assignedTo !== userId) {
       throw new Error("El usuario debe ser colaborador de la tarea");
     }
   }
 
-  await prisma.subtask.update({
-    where: { id: subtaskId },
-    data: {
-      assignedToUserId: userId
-    }
-  });
+  await db.update(subtask).set({
+    assignedToUserId: userId
+  }).where(eq(subtask.id, subtaskId));
 
   revalidatePath("/tasks");
 }
@@ -650,13 +706,16 @@ export async function deleteSubtask(subtaskId: string) {
   if (!session?.user) throw new Error("Unauthorized")
 
   const currentTenantId = (session.user as any).selectedTenantId
-  const subtask = await prisma.subtask.findUnique({ where: { id: subtaskId }, include: { task: true } })
+  const foundSubtask = await db.query.subtask.findFirst({
+    where: eq(subtask.id, subtaskId),
+    with: { task: true }
+  });
   
-  if (!subtask || subtask.task.tenantId !== currentTenantId) {
+  if (!foundSubtask || foundSubtask.task?.tenantId !== currentTenantId) {
     throw new Error("Subtask not found or unauthorized")
   }
 
-  await prisma.subtask.delete({ where: { id: subtaskId } });
+  await db.delete(subtask).where(eq(subtask.id, subtaskId));
 
   revalidatePath("/tasks")
 }

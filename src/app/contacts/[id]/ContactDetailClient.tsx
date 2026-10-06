@@ -7,7 +7,7 @@ import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { Select, Input } from "@/components/ui/Input";
 import { updateContact, deleteContact, logInteraction } from "@/features/contacts/actions";
-import { InteractionType } from "@prisma/client";
+import { InteractionType } from "@/db/schema";
 import { toast } from "@/lib/toast";
 
 export default function ContactDetailClient({ contact, categories }: { contact: any, categories: any[] }) {

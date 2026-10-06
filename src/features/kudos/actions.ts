@@ -1,11 +1,10 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { PrismaClient } from "@prisma/client";
-
-const prisma = new PrismaClient();
+import { db } from "@/db";
+import { kudo, user, tenantUser, notification, KudoType } from "@/db/schema";
+import { eq, and, or, gte, desc, sql } from "drizzle-orm";
 import { auth } from "@/auth";
-import { KudoType } from "@prisma/client";
 import { awardCollaborationPoints } from "@/lib/gamification";
 import { sendPushToUser } from "@/lib/push";
 import { getKudoOptions } from "@/lib/kudos";
@@ -38,8 +37,11 @@ export async function sendKudo({
   if (currentUserId === toUserId) throw new Error("No puedes enviarte un Kudo a ti mismo");
 
   // Validate that recipient belongs to the same tenant
-  const recipientMember = await prisma.tenantUser.findUnique({
-    where: { tenantId_userId: { tenantId: currentTenantId, userId: toUserId } }
+  const recipientMember = await db.query.tenantUser.findFirst({
+    where: and(
+      eq(tenantUser.tenantId, currentTenantId),
+      eq(tenantUser.userId, toUserId)
+    )
   });
 
   if (!recipientMember) {
@@ -50,13 +52,16 @@ export async function sendKudo({
   const today = new Date();
   today.setHours(0, 0, 0, 0);
 
-  const sentTodayCount = await prisma.kudo.count({
-    where: {
-      organizationId: currentTenantId,
-      fromUserId: currentUserId,
-      createdAt: { gte: today }
-    }
-  });
+  const [{ count: sentTodayCount }] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(kudo)
+    .where(
+      and(
+        eq(kudo.tenantId, currentTenantId),
+        eq(kudo.fromUserId, currentUserId),
+        gte(kudo.createdAt, today.toISOString())
+      )
+    );
 
   if (sentTodayCount >= KUDOS_DAILY_LIMIT) {
     return { error: "DAILY_LIMIT_REACHED" };
@@ -64,16 +69,17 @@ export async function sendKudo({
 
   // Check for duplicates on the same resource
   if (relatedTaskId || relatedSubtaskId) {
-    const existingKudo = await prisma.kudo.findFirst({
-      where: {
-        organizationId: currentTenantId,
-        fromUserId: currentUserId,
-        toUserId,
-        OR: [
-          relatedTaskId ? { relatedTaskId } : {},
-          relatedSubtaskId ? { relatedSubtaskId } : {}
-        ].filter(condition => Object.keys(condition).length > 0)
-      }
+    const resourceConditions = [];
+    if (relatedTaskId) resourceConditions.push(eq(kudo.relatedTaskId, relatedTaskId));
+    if (relatedSubtaskId) resourceConditions.push(eq(kudo.relatedSubtaskId, relatedSubtaskId));
+
+    const existingKudo = await db.query.kudo.findFirst({
+      where: and(
+        eq(kudo.tenantId, currentTenantId),
+        eq(kudo.fromUserId, currentUserId),
+        eq(kudo.toUserId, toUserId),
+        or(...resourceConditions)
+      )
     });
 
     if (existingKudo) {
@@ -81,39 +87,44 @@ export async function sendKudo({
     }
   }
 
+  const now = new Date().toISOString();
+
   // Create Kudo
-  const kudo = await prisma.kudo.create({
-    data: {
-      organizationId: currentTenantId,
-      fromUserId: currentUserId,
-      toUserId,
-      type,
-      message,
-      isPublic,
-      relatedTaskId,
-      relatedSubtaskId
-    }
-  });
+  const [createdKudo] = await db.insert(kudo).values({
+    id: crypto.randomUUID(),
+    tenantId: currentTenantId,
+    fromUserId: currentUserId,
+    toUserId,
+    type,
+    message: message || null,
+    isPublic,
+    relatedTaskId: relatedTaskId || null,
+    relatedSubtaskId: relatedSubtaskId || null,
+    createdAt: now,
+  }).returning();
 
   // Award Points
   await awardCollaborationPoints(toUserId, currentTenantId, KUDOS_POINTS_REWARD);
 
   // Send Notification
-  await prisma.notification.create({
-    data: {
-      userId: toUserId,
-      organizationId: currentTenantId,
-      type: "KUDO_RECEIVED",
-      title: "🏆 ¡Nuevo reconocimiento!",
-      body: `Alguien de tu equipo te ha enviado un Kudo.`,
-      link: `/kudos`
-    }
-  });
+  await db.insert(notification).values({
+    id: crypto.randomUUID(),
+    userId: toUserId,
+    organizationId: currentTenantId,
+    type: "KUDO_RECEIVED",
+    title: "🏆 ¡Nuevo reconocimiento!",
+    body: `Alguien de tu equipo te ha enviado un Kudo.`,
+    link: `/kudos`,
+    createdAt: now,
+  }).catch(console.error);
 
-  const senderUser = await prisma.user.findUnique({ where: { id: currentUserId } });
+  const senderUser = await db.query.user.findFirst({
+    where: eq(user.id, currentUserId),
+    columns: { name: true }
+  });
   const senderName = senderUser?.name || "Un compañero";
   const options = getKudoOptions();
-  const kudoMeta = options.find(o => o.type === type);
+  const kudoMeta = options.find((o) => o.type === type);
   const kudoLabel = kudoMeta ? kudoMeta.label : "Reconocimiento";
 
   await sendPushToUser(toUserId, {
@@ -121,60 +132,97 @@ export async function sendKudo({
     body: `${senderName} te envió: ${kudoLabel} ${kudoMeta?.icon || ""}`,
     link: "/kudos",
     soundType: "kudo"
-  });
+  }).catch(console.error);
 
   revalidatePath("/kudos");
   revalidatePath("/dashboard");
   if (relatedTaskId) revalidatePath("/tasks");
 
-  return { success: true, kudo };
+  return {
+    success: true,
+    kudo: {
+      ...createdKudo,
+      organizationId: createdKudo.tenantId
+    }
+  };
 }
 
 export async function getReceivedKudos(userId: string, tenantId: string) {
-  return prisma.kudo.findMany({
-    where: { organizationId: tenantId, toUserId: userId },
-    orderBy: { createdAt: "desc" },
-    include: {
-      fromUser: { select: { name: true, image: true, email: true } }
-    }
+  const kudos = await db.query.kudo.findMany({
+    where: and(eq(kudo.tenantId, tenantId), eq(kudo.toUserId, userId)),
+    with: {
+      user_fromUserId: {
+        columns: { name: true, image: true, email: true }
+      }
+    },
+    orderBy: [desc(kudo.createdAt)]
   });
+
+  return kudos.map((k) => ({
+    ...k,
+    organizationId: k.tenantId,
+    fromUser: k.user_fromUserId
+  }));
 }
 
 export async function getSentKudos(userId: string, tenantId: string) {
-  return prisma.kudo.findMany({
-    where: { organizationId: tenantId, fromUserId: userId },
-    orderBy: { createdAt: "desc" },
-    include: {
-      toUser: { select: { name: true, image: true, email: true } }
-    }
+  const kudos = await db.query.kudo.findMany({
+    where: and(eq(kudo.tenantId, tenantId), eq(kudo.fromUserId, userId)),
+    with: {
+      user_toUserId: {
+        columns: { name: true, image: true, email: true }
+      }
+    },
+    orderBy: [desc(kudo.createdAt)]
   });
+
+  return kudos.map((k) => ({
+    ...k,
+    organizationId: k.tenantId,
+    toUser: k.user_toUserId
+  }));
 }
 
 export async function getKudoSummary(userId: string, tenantId: string) {
-  const received = await prisma.kudo.groupBy({
-    by: ["type"],
-    where: { organizationId: tenantId, toUserId: userId },
-    _count: { id: true }
-  });
+  const received = await db
+    .select({
+      type: kudo.type,
+      count: sql<number>`count(*)::int`
+    })
+    .from(kudo)
+    .where(and(eq(kudo.tenantId, tenantId), eq(kudo.toUserId, userId)))
+    .groupBy(kudo.type);
 
-  const sentCount = await prisma.kudo.count({
-    where: { organizationId: tenantId, fromUserId: userId }
-  });
+  const [{ count: sentCount }] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(kudo)
+    .where(and(eq(kudo.tenantId, tenantId), eq(kudo.fromUserId, userId)));
 
   return {
-    received: received.reduce((acc, curr) => ({ ...acc, [curr.type]: curr._count.id }), {} as Record<string, number>),
+    received: received.reduce((acc, curr) => ({ ...acc, [curr.type]: curr.count }), {} as Record<string, number>),
     totalSent: sentCount
   };
 }
 
 export async function getPublicKudoWall(tenantId: string, limit: number = 10) {
-  return prisma.kudo.findMany({
-    where: { organizationId: tenantId, isPublic: true },
-    orderBy: { createdAt: "desc" },
-    take: limit,
-    include: {
-      fromUser: { select: { name: true, image: true, email: true } },
-      toUser: { select: { name: true, image: true, email: true } }
-    }
+  const kudos = await db.query.kudo.findMany({
+    where: and(eq(kudo.tenantId, tenantId), eq(kudo.isPublic, true)),
+    with: {
+      user_fromUserId: {
+        columns: { name: true, image: true, email: true }
+      },
+      user_toUserId: {
+        columns: { name: true, image: true, email: true }
+      }
+    },
+    orderBy: [desc(kudo.createdAt)],
+    limit
   });
+
+  return kudos.map((k) => ({
+    ...k,
+    organizationId: k.tenantId,
+    fromUser: k.user_fromUserId,
+    toUser: k.user_toUserId
+  }));
 }

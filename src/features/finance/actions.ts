@@ -1,14 +1,16 @@
 'use server'
 
 import { revalidatePath } from "next/cache";
-import { PrismaClient, Prisma } from "@prisma/client";
-
-const prisma = new PrismaClient();
+import { db } from "@/db";
+import { transaction, financeCategory, userStats, userReward } from "@/db/schema";
+import { eq, and, gte, lte, asc, desc, sql } from "drizzle-orm";
 import { auth } from "@/auth";
+import { Decimal } from "@/lib/decimal";
+export type { Decimal };
 
 export async function createTransaction(data: {
   financeCategoryId: string;
-  amount: number | Prisma.Decimal;
+  amount: number | Decimal | string;
   description?: string;
   transactionDate?: Date;
 }) {
@@ -20,44 +22,66 @@ export async function createTransaction(data: {
     throw new Error("Unauthorized");
   }
 
-  const result = await prisma.$transaction(async (tx) => {
-    const transaction = await tx.transaction.create({
-      data: {
-        organizationId,
-        createdByUserId: userId,
-        financeCategoryId: data.financeCategoryId,
-        amount: data.amount,
-        description: data.description,
-        transactionDate: data.transactionDate || new Date(),
-      }
-    });
+  const amountStr = typeof data.amount === 'object' && 'toFixed' in data.amount
+    ? (data.amount as any).toFixed(2)
+    : (typeof data.amount === 'number' ? data.amount.toFixed(2) : String(data.amount));
+
+  const transactionDateIso = (data.transactionDate || new Date()).toISOString();
+
+  const result = await db.transaction(async (tx) => {
+    const [createdTx] = await tx.insert(transaction).values({
+      id: crypto.randomUUID(),
+      tenantId: organizationId,
+      createdByUserId: userId,
+      financeCategoryId: data.financeCategoryId,
+      amount: amountStr,
+      description: data.description || null,
+      transactionDate: transactionDateIso,
+      createdAt: new Date().toISOString(),
+    }).returning();
 
     // Gamification: Give +2 points for tracking finances
-    await tx.userStats.upsert({
-      where: { userId_tenantId: { userId, tenantId: organizationId } },
-      create: { userId, tenantId: organizationId, totalPoints: 2 },
-      update: { totalPoints: { increment: 2 } }
+    const existingStats = await tx.query.userStats.findFirst({
+      where: and(eq(userStats.userId, userId), eq(userStats.tenantId, organizationId))
     });
 
-    await tx.userReward.create({
-      data: {
+    if (existingStats) {
+      await tx.update(userStats).set({
+        totalPoints: sql`${userStats.totalPoints} + 2`
+      }).where(eq(userStats.id, existingStats.id));
+    } else {
+      await tx.insert(userStats).values({
+        id: crypto.randomUUID(),
         userId,
-        points: 2,
-        reason: 'Registro de transacción financiera'
-      }
+        tenantId: organizationId,
+        totalPoints: 2,
+      });
+    }
+
+    await tx.insert(userReward).values({
+      id: crypto.randomUUID(),
+      userId,
+      points: 2,
+      reason: 'Registro de transacción financiera',
+      createdAt: new Date().toISOString(),
     });
 
-    return transaction;
+    return createdTx;
   });
 
   revalidatePath('/finance');
   revalidatePath('/dashboard');
-  return result;
+  return {
+    ...result,
+    organizationId: result.tenantId,
+    amount: new Decimal(result.amount),
+    transactionDate: new Date(result.transactionDate)
+  };
 }
 
 export async function updateTransaction(id: string, data: {
   financeCategoryId?: string;
-  amount?: number | Prisma.Decimal;
+  amount?: number | Decimal | string;
   description?: string;
   transactionDate?: Date;
 }) {
@@ -68,14 +92,39 @@ export async function updateTransaction(id: string, data: {
     throw new Error("Unauthorized");
   }
 
-  const transaction = await prisma.transaction.update({
-    where: { id, organizationId },
-    data
+  const existing = await db.query.transaction.findFirst({
+    where: and(eq(transaction.id, id), eq(transaction.tenantId, organizationId))
   });
+  if (!existing) {
+    throw new Error("Transaction not found or unauthorized");
+  }
+
+  const updateData: any = {};
+  if (data.financeCategoryId !== undefined) updateData.financeCategoryId = data.financeCategoryId;
+  if (data.description !== undefined) updateData.description = data.description;
+  if (data.amount !== undefined) {
+    updateData.amount = typeof data.amount === 'object' && 'toString' in data.amount
+      ? (data.amount as any).toString()
+      : (typeof data.amount === 'number' ? data.amount.toFixed(2) : String(data.amount));
+  }
+  if (data.transactionDate !== undefined) {
+    updateData.transactionDate = data.transactionDate.toISOString();
+  }
+
+  const [updated] = await db
+    .update(transaction)
+    .set(updateData)
+    .where(and(eq(transaction.id, id), eq(transaction.tenantId, organizationId)))
+    .returning();
 
   revalidatePath('/finance');
   revalidatePath('/dashboard');
-  return transaction;
+  return {
+    ...updated,
+    organizationId: updated.tenantId,
+    amount: new Decimal(updated.amount),
+    transactionDate: new Date(updated.transactionDate)
+  };
 }
 
 export async function deleteTransaction(id: string) {
@@ -86,9 +135,9 @@ export async function deleteTransaction(id: string) {
     throw new Error("Unauthorized");
   }
 
-  await prisma.transaction.delete({
-    where: { id, organizationId }
-  });
+  await db
+    .delete(transaction)
+    .where(and(eq(transaction.id, id), eq(transaction.tenantId, organizationId)));
 
   revalidatePath('/finance');
   revalidatePath('/dashboard');
@@ -107,39 +156,39 @@ export async function getTransactionsForCurrentUser(filters?: {
     return [];
   }
 
-  const where: Prisma.TransactionWhereInput = {
-    organizationId,
-  };
+  const conditions = [eq(transaction.tenantId, organizationId)];
 
   if (filters?.categoryId) {
-    where.financeCategoryId = filters.categoryId;
-  }
-
-  if (filters?.type) {
-    where.category = {
-      ...(where.category as object || {}),
-      type: filters.type
-    };
+    conditions.push(eq(transaction.financeCategoryId, filters.categoryId));
   }
 
   if (filters?.month && filters?.year) {
-    const startDate = new Date(filters.year, filters.month - 1, 1);
-    const endDate = new Date(filters.year, filters.month, 0, 23, 59, 59, 999);
-    where.transactionDate = {
-      gte: startDate,
-      lte: endDate,
-    };
+    const startDate = new Date(filters.year, filters.month - 1, 1).toISOString();
+    const endDate = new Date(filters.year, filters.month, 0, 23, 59, 59, 999).toISOString();
+    conditions.push(gte(transaction.transactionDate, startDate));
+    conditions.push(lte(transaction.transactionDate, endDate));
   }
 
-  const transactions = await prisma.transaction.findMany({
-    where,
-    include: {
-      category: true,
+  const transactions = await db.query.transaction.findMany({
+    where: and(...conditions),
+    with: {
+      financeCategory: true,
     },
-    orderBy: { transactionDate: 'desc' }
+    orderBy: [desc(transaction.transactionDate)]
   });
 
-  return transactions;
+  let result = transactions;
+  if (filters?.type) {
+    result = result.filter(t => t.financeCategory?.type === filters.type);
+  }
+
+  return result.map(t => ({
+    ...t,
+    organizationId: t.tenantId,
+    amount: new Decimal(t.amount),
+    transactionDate: new Date(t.transactionDate),
+    category: t.financeCategory,
+  }));
 }
 
 export async function getMonthlySummary(month: number, year: number) {
@@ -148,41 +197,44 @@ export async function getMonthlySummary(month: number, year: number) {
 
   if (!session || !organizationId) {
     return {
-      totalIncome: new Prisma.Decimal(0),
-      totalExpense: new Prisma.Decimal(0),
-      balance: new Prisma.Decimal(0),
+      totalIncome: new Decimal(0),
+      totalExpense: new Decimal(0),
+      balance: new Decimal(0),
       distribution: []
     };
   }
 
-  const startDate = new Date(year, month - 1, 1);
-  const endDate = new Date(year, month, 0, 23, 59, 59, 999);
+  const startDate = new Date(year, month - 1, 1).toISOString();
+  const endDate = new Date(year, month, 0, 23, 59, 59, 999).toISOString();
 
-  const transactions = await prisma.transaction.findMany({
-    where: {
-      organizationId,
-      transactionDate: {
-        gte: startDate,
-        lte: endDate,
-      }
-    },
-    include: {
-      category: true,
+  const transactions = await db.query.transaction.findMany({
+    where: and(
+      eq(transaction.tenantId, organizationId),
+      gte(transaction.transactionDate, startDate),
+      lte(transaction.transactionDate, endDate)
+    ),
+    with: {
+      financeCategory: true,
     }
   });
 
-  let totalIncome = new Prisma.Decimal(0);
-  let totalExpense = new Prisma.Decimal(0);
-  const distributionMap = new Map<string, { name: string, color: string, amount: Prisma.Decimal }>();
+  let totalIncome = new Decimal(0);
+  let totalExpense = new Decimal(0);
+  const distributionMap = new Map<string, { name: string, color: string, amount: Decimal }>();
 
   for (const t of transactions) {
-    if (t.category.type === 'INGRESO') {
-      totalIncome = totalIncome.add(t.amount);
-    } else {
-      totalExpense = totalExpense.add(t.amount);
+    const tAmount = new Decimal(t.amount);
+    if (t.financeCategory?.type === 'INGRESO') {
+      totalIncome = totalIncome.add(tAmount);
+    } else if (t.financeCategory) {
+      totalExpense = totalExpense.add(tAmount);
       
-      const current = distributionMap.get(t.financeCategoryId) || { name: t.category.name, color: t.category.color, amount: new Prisma.Decimal(0) };
-      current.amount = current.amount.add(t.amount);
+      const current = distributionMap.get(t.financeCategoryId) || {
+        name: t.financeCategory.name,
+        color: t.financeCategory.color,
+        amount: new Decimal(0)
+      };
+      current.amount = current.amount.add(tAmount);
       distributionMap.set(t.financeCategoryId, current);
     }
   }
@@ -212,8 +264,13 @@ export async function getFinanceCategories() {
     return [];
   }
 
-  return prisma.financeCategory.findMany({
-    where: { organizationId },
-    orderBy: { name: 'asc' }
+  const categories = await db.query.financeCategory.findMany({
+    where: eq(financeCategory.tenantId, organizationId),
+    orderBy: [asc(financeCategory.name)]
   });
+
+  return categories.map(c => ({
+    ...c,
+    organizationId: c.tenantId
+  }));
 }

@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
-import { PrismaClient } from "@prisma/client";
+import { db } from "@/db";
+import { recurringTaskTemplate, task, subtask } from "@/db/schema";
+import { eq } from "drizzle-orm";
 import { getOccurrencesInRange } from "@/lib/recurrence";
 
-const prisma = new PrismaClient();
 const GENERATION_WINDOW_DAYS = 2;
 
 export async function GET(request: Request) {
@@ -12,9 +13,9 @@ export async function GET(request: Request) {
   }
 
   try {
-    const templates = await prisma.recurringTaskTemplate.findMany({
-      where: { isActive: true },
-      include: { subtaskTemplates: true }
+    const templates = await db.query.recurringTaskTemplate.findMany({
+      where: eq(recurringTaskTemplate.isActive, true),
+      with: { recurringSubtaskTemplates: true }
     });
 
     let templatesProcessed = 0;
@@ -42,40 +43,52 @@ export async function GET(request: Request) {
       for (const occurrenceDate of occurrences) {
         occurrenceDate.setHours(12, 0, 0, 0); // Noon to avoid timezone shift issues on rendering
 
-        const subtasksData = template.subtaskTemplates.map(st => ({
-          title: st.title,
-          order: st.order,
-          completed: false
-        }));
+        const taskId = crypto.randomUUID();
+        const now = new Date().toISOString();
+        const occurrenceIso = occurrenceDate.toISOString();
 
-        await prisma.task.create({
-          data: {
-            title: template.title,
-            description: template.description,
-            categoryId: template.categoryId,
-            points: template.points,
-            assignedTo: template.assignedToUserId || template.createdByUserId,
-            tenantId: template.organizationId,
-            createdByUserId: template.createdByUserId,
-            dueDate: occurrenceDate,
-            dueTime: template.dueTime,
-            status: "TODO",
-            recurringTemplateId: template.id,
-            recurrenceOccurrenceDate: occurrenceDate,
-            subtasks: {
-              create: subtasksData
-            }
-          }
+        await db.insert(task).values({
+          id: taskId,
+          title: template.title,
+          description: template.description,
+          categoryId: template.categoryId,
+          points: template.points,
+          assignedTo: template.assignedToUserId || template.createdByUserId,
+          tenantId: template.organizationId,
+          createdByUserId: template.createdByUserId,
+          dueDate: occurrenceIso,
+          dueTime: template.dueTime,
+          status: "TODO",
+          recurringTemplateId: template.id,
+          recurrenceOccurrenceDate: occurrenceIso,
+          createdAt: now,
+          updatedAt: now,
         });
+
+        if (template.recurringSubtaskTemplates && template.recurringSubtaskTemplates.length > 0) {
+          await db.insert(subtask).values(
+            template.recurringSubtaskTemplates.map((st) => ({
+              id: crypto.randomUUID(),
+              taskId,
+              title: st.title,
+              order: st.order,
+              completed: false,
+              createdAt: now,
+            }))
+          );
+        }
 
         tasksCreated++;
       }
 
       // Update last generated date to the end of the window (toDate) so we don't regenerate
-      await prisma.recurringTaskTemplate.update({
-        where: { id: template.id },
-        data: { lastGeneratedDate: toDate }
-      });
+      await db
+        .update(recurringTaskTemplate)
+        .set({
+          lastGeneratedDate: toDate.toISOString(),
+          updatedAt: new Date().toISOString(),
+        })
+        .where(eq(recurringTaskTemplate.id, template.id));
 
       templatesProcessed++;
     }

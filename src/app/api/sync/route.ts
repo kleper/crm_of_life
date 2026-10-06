@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
-import { PrismaClient } from "@prisma/client";
-
-const prisma = new PrismaClient();
+import { db } from "@/db";
+import { task } from "@/db/schema";
 
 export async function POST(req: NextRequest) {
   const session = await auth();
@@ -29,18 +28,23 @@ export async function POST(req: NextRequest) {
         if (item.type === "CREATE_TASK") {
           const { title, description, categoryId, dueDate, status } = item.payload;
           
-          const task = await prisma.task.create({
-            data: {
-              title,
-              description,
-              categoryId: categoryId || null,
-              dueDate: dueDate ? new Date(dueDate) : null,
-              status: status || "TODO",
-              tenantId,
-              createdByUserId: session.user.id,
-            }
-          });
-          results.push({ id: item.id, status: "success", taskId: task.id });
+          const taskId = crypto.randomUUID();
+          const now = new Date().toISOString();
+
+          const [newTask] = await db.insert(task).values({
+            id: taskId,
+            title,
+            description: description || null,
+            categoryId: categoryId || null,
+            dueDate: dueDate ? new Date(dueDate).toISOString() : null,
+            status: status || "TODO",
+            tenantId,
+            createdByUserId: session.user.id!,
+            createdAt: now,
+            updatedAt: now,
+          }).returning();
+
+          results.push({ id: item.id, status: "success", taskId: newTask.id });
         } else {
           results.push({ id: item.id, status: "skipped", reason: "Unknown type" });
         }

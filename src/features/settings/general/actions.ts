@@ -1,12 +1,12 @@
 "use server";
 
 import { auth } from "@/auth";
-import { PrismaClient } from "@prisma/client";
+import { db } from "@/db";
+import { tenant, transaction } from "@/db/schema";
+import { eq, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import countries from "world-countries";
 import { getTimezonesForCountry } from "countries-and-timezones";
-
-const prisma = new PrismaClient();
 
 export async function getCountryOptions() {
   return countries.map(c => {
@@ -56,9 +56,9 @@ export async function getOrganizationGeneralSettings() {
   const currentTenantId = (session.user as any).selectedTenantId;
   if (!currentTenantId) throw new Error("No organization selected");
 
-  const tenant = await prisma.tenant.findUnique({
-    where: { id: currentTenantId },
-    select: {
+  const foundTenant = await db.query.tenant.findFirst({
+    where: eq(tenant.id, currentTenantId),
+    columns: {
       id: true,
       name: true,
       country: true,
@@ -67,7 +67,7 @@ export async function getOrganizationGeneralSettings() {
     }
   });
 
-  return tenant;
+  return foundTenant;
 }
 
 export async function updateOrganizationGeneralSettings(data: {
@@ -91,11 +91,13 @@ export async function updateOrganizationGeneralSettings(data: {
 
   // Si cambia la moneda y no se ha confirmado, revisar transacciones
   if (data.currency && !data.confirmed) {
-    const tenant = await prisma.tenant.findUnique({ where: { id: currentTenantId } });
-    if (tenant && tenant.currency !== data.currency) {
-      const transactionCount = await prisma.transaction.count({
-        where: { organizationId: currentTenantId }
-      });
+    const foundTenant = await db.query.tenant.findFirst({ where: eq(tenant.id, currentTenantId) });
+    if (foundTenant && foundTenant.currency !== data.currency) {
+      const [{ count: transactionCount }] = await db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(transaction)
+        .where(eq(transaction.tenantId, currentTenantId));
+
       if (transactionCount > 0) {
         return { requiresConfirmation: true, transactionCount };
       }
@@ -116,10 +118,7 @@ export async function updateOrganizationGeneralSettings(data: {
   if (finalTimezone !== undefined) updateData.timezone = finalTimezone;
   if (data.currency !== undefined) updateData.currency = data.currency;
 
-  await prisma.tenant.update({
-    where: { id: currentTenantId },
-    data: updateData
-  });
+  await db.update(tenant).set(updateData).where(eq(tenant.id, currentTenantId));
 
   revalidatePath("/settings/general");
   revalidatePath("/finance");

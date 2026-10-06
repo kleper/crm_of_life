@@ -1,9 +1,9 @@
 'use server'
 
 import { revalidatePath } from "next/cache";
-import { PrismaClient, InteractionType } from "@prisma/client";
-
-const prisma = new PrismaClient();
+import { db } from "@/db";
+import { contact, contactInteraction, userStats, userReward, InteractionType } from "@/db/schema";
+import { eq, and, asc, sql } from "drizzle-orm";
 import { auth } from "@/auth";
 
 export async function createContact(data: {
@@ -21,22 +21,26 @@ export async function createContact(data: {
   const currentTenantId = (session.user as any).selectedTenantId;
   if (!currentTenantId) throw new Error("No organization selected");
 
-  const contact = await prisma.contact.create({
-    data: {
-      organizationId: currentTenantId,
-      createdByUserId: session.user.id!,
-      name: data.name,
-      contactCategoryId: data.contactCategoryId || null,
-      relationshipType: data.relationshipType || "General",
-      phone: data.phone,
-      email: data.email,
-      notes: data.notes,
-      followUpFrequencyDays: data.followUpFrequencyDays,
-    }
-  });
+  const now = new Date().toISOString();
+  const contactId = crypto.randomUUID();
+
+  const [newContact] = await db.insert(contact).values({
+    id: contactId,
+    tenantId: currentTenantId,
+    createdByUserId: session.user.id!,
+    name: data.name,
+    contactCategoryId: data.contactCategoryId || null,
+    relationshipType: data.relationshipType || "General",
+    phone: data.phone || null,
+    email: data.email || null,
+    notes: data.notes || null,
+    followUpFrequencyDays: data.followUpFrequencyDays || null,
+    createdAt: now,
+    updatedAt: now,
+  }).returning();
 
   revalidatePath('/contacts');
-  return contact;
+  return { ...newContact, organizationId: newContact.tenantId };
 }
 
 export async function updateContact(id: string, data: {
@@ -55,14 +59,28 @@ export async function updateContact(id: string, data: {
     throw new Error("Unauthorized");
   }
 
-  const contact = await prisma.contact.update({
-    where: { id, organizationId }, // ensures isolated to tenant
-    data
+  const existing = await db.query.contact.findFirst({
+    where: and(eq(contact.id, id), eq(contact.tenantId, organizationId))
   });
+  if (!existing) {
+    throw new Error("Contact not found or unauthorized");
+  }
+
+  const updateData: any = { ...data };
+  if (updateData.contactCategoryId === "") {
+    updateData.contactCategoryId = null;
+  }
+  updateData.updatedAt = new Date().toISOString();
+
+  const [updated] = await db
+    .update(contact)
+    .set(updateData)
+    .where(and(eq(contact.id, id), eq(contact.tenantId, organizationId)))
+    .returning();
 
   revalidatePath('/contacts');
   revalidatePath(`/contacts/${id}`);
-  return contact;
+  return { ...updated, organizationId: updated.tenantId };
 }
 
 export async function deleteContact(id: string) {
@@ -73,9 +91,7 @@ export async function deleteContact(id: string) {
     throw new Error("Unauthorized");
   }
 
-  await prisma.contact.delete({
-    where: { id, organizationId }
-  });
+  await db.delete(contact).where(and(eq(contact.id, id), eq(contact.tenantId, organizationId)));
 
   revalidatePath('/contacts');
 }
@@ -93,38 +109,55 @@ export async function logInteraction(contactId: string, data: {
     throw new Error("Unauthorized");
   }
 
-  const result = await prisma.$transaction(async (tx) => {
-    const interaction = await tx.contactInteraction.create({
-      data: {
-        contactId,
-        organizationId,
-        createdByUserId: userId,
-        type: data.type,
-        notes: data.notes,
-        interactionDate: data.interactionDate || new Date(),
-      }
-    });
+  const existing = await db.query.contact.findFirst({
+    where: and(eq(contact.id, contactId), eq(contact.tenantId, organizationId))
+  });
+  if (!existing) {
+    throw new Error("Contact not found or unauthorized");
+  }
 
-    await tx.contact.update({
-      where: { id: contactId, organizationId },
-      data: {
-        lastContactedAt: data.interactionDate || new Date(),
-      }
-    });
+  const interactionDateIso = (data.interactionDate || new Date()).toISOString();
+
+  const result = await db.transaction(async (tx) => {
+    const [interaction] = await tx.insert(contactInteraction).values({
+      id: crypto.randomUUID(),
+      contactId,
+      tenantId: organizationId,
+      createdByUserId: userId,
+      type: data.type,
+      notes: data.notes || null,
+      interactionDate: interactionDateIso,
+    }).returning();
+
+    await tx.update(contact).set({
+      lastContactedAt: interactionDateIso,
+      updatedAt: new Date().toISOString(),
+    }).where(eq(contact.id, contactId));
 
     // Gamification: Give +5 points for nurturing relations
-    await tx.userStats.upsert({
-      where: { userId_tenantId: { userId, tenantId: organizationId } },
-      create: { userId, tenantId: organizationId, totalPoints: 5 },
-      update: { totalPoints: { increment: 5 } }
+    const existingStats = await tx.query.userStats.findFirst({
+      where: and(eq(userStats.userId, userId), eq(userStats.tenantId, organizationId))
     });
 
-    await tx.userReward.create({
-      data: {
+    if (existingStats) {
+      await tx.update(userStats).set({
+        totalPoints: sql`${userStats.totalPoints} + 5`
+      }).where(eq(userStats.id, existingStats.id));
+    } else {
+      await tx.insert(userStats).values({
+        id: crypto.randomUUID(),
         userId,
-        points: 5,
-        reason: 'Registro de interacción de contacto'
-      }
+        tenantId: organizationId,
+        totalPoints: 5,
+      });
+    }
+
+    await tx.insert(userReward).values({
+      id: crypto.randomUUID(),
+      userId,
+      points: 5,
+      reason: 'Registro de interacción de contacto',
+      createdAt: new Date().toISOString(),
     });
 
     return interaction;
@@ -143,10 +176,10 @@ export async function getContactsForCurrentUser() {
   const currentTenantId = (session.user as any).selectedTenantId;
   if (!currentTenantId) return [];
 
-  const contacts = await prisma.contact.findMany({
-    where: { organizationId: currentTenantId },
-    include: { category: true },
-    orderBy: { name: 'asc' }
+  const contacts = await db.query.contact.findMany({
+    where: eq(contact.tenantId, currentTenantId),
+    with: { contactCategory: true },
+    orderBy: [asc(contact.name)]
   });
 
   const now = new Date();
@@ -160,7 +193,8 @@ export async function getContactsForCurrentUser() {
         needsFollowUp = true;
         daysOverdue = 9999; // New contacts with followUp requirement
       } else {
-        const diffTime = Math.abs(now.getTime() - c.lastContactedAt.getTime());
+        const lastContactDate = new Date(c.lastContactedAt);
+        const diffTime = Math.abs(now.getTime() - lastContactDate.getTime());
         const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
         if (diffDays > c.followUpFrequencyDays) {
           needsFollowUp = true;
@@ -169,7 +203,13 @@ export async function getContactsForCurrentUser() {
       }
     }
 
-    return { ...c, needsFollowUp, daysOverdue };
+    return {
+      ...c,
+      organizationId: c.tenantId,
+      category: c.contactCategory,
+      needsFollowUp,
+      daysOverdue
+    };
   });
 
   // Sort: Needs follow up first, then alphabetical
@@ -193,15 +233,22 @@ export async function getContactDetail(contactId: string) {
     return null;
   }
 
-  const contact = await prisma.contact.findUnique({
-    where: { id: contactId, organizationId },
-    include: {
-      category: true,
-      interactions: {
-        orderBy: { interactionDate: 'desc' }
+  const foundContact = await db.query.contact.findFirst({
+    where: and(eq(contact.id, contactId), eq(contact.tenantId, organizationId)),
+    with: {
+      contactCategory: true,
+      contactInteractions: {
+        orderBy: (ci, { desc }) => [desc(ci.interactionDate)]
       }
     }
   });
 
-  return contact;
+  if (!foundContact) return null;
+
+  return {
+    ...foundContact,
+    organizationId: foundContact.tenantId,
+    category: foundContact.contactCategory,
+    interactions: foundContact.contactInteractions
+  };
 }

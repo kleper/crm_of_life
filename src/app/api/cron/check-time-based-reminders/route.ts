@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
-import { PrismaClient } from "@prisma/client";
+import { db } from "@/db";
+import { tenant, task, notification } from "@/db/schema";
+import { eq, and, ne, isNotNull, isNull, gte, lte } from "drizzle-orm";
 import { sendPushToUser } from "@/lib/push";
-
-const prisma = new PrismaClient();
 
 export async function GET(request: Request) {
   const authHeader = request.headers.get("authorization");
@@ -11,37 +11,34 @@ export async function GET(request: Request) {
   }
 
   try {
-    const tenants = await prisma.tenant.findMany();
+    const tenants = await db.query.tenant.findMany();
     let notificationsSent = 0;
 
-    for (const tenant of tenants) {
+    for (const t of tenants) {
       const now = new Date();
-      const localTimeString = now.toLocaleString("en-US", { timeZone: tenant.timezone, hour12: false, hour: '2-digit', minute: '2-digit' });
-      const localDateString = now.toLocaleString("sv-SE", { timeZone: tenant.timezone }).split(' ')[0]; // YYYY-MM-DD
+      const localTimeString = now.toLocaleString("en-US", { timeZone: t.timezone, hour12: false, hour: '2-digit', minute: '2-digit' });
+      const localDateString = now.toLocaleString("sv-SE", { timeZone: t.timezone }).split(' ')[0]; // YYYY-MM-DD
       
       const in15Mins = new Date(now.getTime() + 15 * 60000);
-      const targetTimeStr = in15Mins.toLocaleString("en-US", { timeZone: tenant.timezone, hour12: false, hour: '2-digit', minute: '2-digit' });
       
       const localDateStart = new Date(`${localDateString}T00:00:00Z`);
       const localDateEnd = new Date(`${localDateString}T23:59:59.999Z`);
 
-      const tasks = await prisma.task.findMany({
-        where: {
-          tenantId: tenant.id,
-          status: { not: "DONE" },
-          dueTime: { not: null },
-          dueTimeReminderSentAt: null,
-          dueDate: {
-            gte: localDateStart,
-            lte: localDateEnd,
-          }
-        }
+      const tasks = await db.query.task.findMany({
+        where: and(
+          eq(task.tenantId, t.id),
+          ne(task.status, "DONE"),
+          isNotNull(task.dueTime),
+          isNull(task.dueTimeReminderSentAt),
+          gte(task.dueDate, localDateStart.toISOString()),
+          lte(task.dueDate, localDateEnd.toISOString())
+        )
       });
 
-      for (const task of tasks) {
-        if (!task.dueTime) continue;
+      for (const singleTask of tasks) {
+        if (!singleTask.dueTime) continue;
         
-        const [taskHH, taskMM] = task.dueTime.split(":").map(Number);
+        const [taskHH, taskMM] = singleTask.dueTime.split(":").map(Number);
         const taskTotalMins = taskHH * 60 + taskMM;
         
         const [nowHH, nowMM] = localTimeString.split(":").map(Number);
@@ -50,12 +47,12 @@ export async function GET(request: Request) {
         const diffMins = taskTotalMins - nowTotalMins;
         
         if (diffMins >= 0 && diffMins <= 15) {
-          const targetUserId = task.assignedTo;
+          const targetUserId = singleTask.assignedTo;
           if (targetUserId) {
             try {
               await sendPushToUser(targetUserId, {
                 title: "Recordatorio de Tarea",
-                body: `La tarea "${task.title}" vence en menos de 1 hora.`,
+                body: `La tarea "${singleTask.title}" vence en menos de 1 hora.`,
                 link: `/tasks`,
                 soundType: "default"
               });
@@ -63,22 +60,22 @@ export async function GET(request: Request) {
               console.error("Push failed for user", targetUserId, e);
             }
             
-            await prisma.notification.create({
-              data: {
-                userId: task.assignedTo!,
-                organizationId: tenant.id,
-                type: "TASK_DUE_SOON",
-                title: `Vence pronto: ${task.title}`,
-                body: `A las ${task.dueTime}`,
-                link: "/tasks",
-              }
+            await db.insert(notification).values({
+              id: crypto.randomUUID(),
+              userId: targetUserId,
+              organizationId: t.id,
+              type: "TASK_DUE_SOON",
+              title: `Vence pronto: ${singleTask.title}`,
+              body: `A las ${singleTask.dueTime}`,
+              link: "/tasks",
+              createdAt: new Date().toISOString(),
             });
           }
 
-          await prisma.task.update({
-            where: { id: task.id },
-            data: { dueTimeReminderSentAt: new Date() }
-          });
+          await db
+            .update(task)
+            .set({ dueTimeReminderSentAt: new Date().toISOString() })
+            .where(eq(task.id, singleTask.id));
           
           notificationsSent++;
         }

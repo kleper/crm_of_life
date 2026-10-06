@@ -1,6 +1,8 @@
-import { Subtask } from "@prisma/client";
+export interface SubtaskProgressItem {
+  completed: boolean | null;
+}
 
-export function calculateTaskProgress(subtasks: Subtask[]): number | null {
+export function calculateTaskProgress(subtasks: SubtaskProgressItem[]): number | null {
   if (!subtasks || subtasks.length === 0) {
     return null; // Null indicates no progress bar should be shown
   }

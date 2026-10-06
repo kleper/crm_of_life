@@ -1,6 +1,4 @@
-import { PrismaClient } from "@prisma/client";
-
-const prisma = new PrismaClient();
+import { db } from "@/db";
 
 export interface ApiKeyItem {
   id: string;
@@ -17,12 +15,9 @@ export async function getApiKeysQuery(userId: string, tenantId: string): Promise
   }
 
   try {
-    const keys = await prisma.apiKey.findMany({
-      where: {
-        tenantId,
-        userId,
-      },
-      select: {
+    const keys = await db.query.apiKey.findMany({
+      where: (k, { and, eq }) => and(eq(k.tenantId, tenantId), eq(k.userId, userId)),
+      columns: {
         id: true,
         name: true,
         keyPrefix: true,
@@ -30,21 +25,19 @@ export async function getApiKeysQuery(userId: string, tenantId: string): Promise
         lastUsedAt: true,
         expiresAt: true,
       },
-      orderBy: {
-        createdAt: "desc",
-      },
+      orderBy: (k, { desc }) => [desc(k.createdAt)],
     });
 
     return keys.map((k) => ({
       id: k.id,
       name: k.name,
       keyPrefix: k.keyPrefix,
-      createdAt: k.createdAt instanceof Date ? k.createdAt.toISOString() : String(k.createdAt),
-      lastUsedAt: k.lastUsedAt ? (k.lastUsedAt instanceof Date ? k.lastUsedAt.toISOString() : String(k.lastUsedAt)) : null,
-      expiresAt: k.expiresAt ? (k.expiresAt instanceof Date ? k.expiresAt.toISOString() : String(k.expiresAt)) : null,
+      createdAt: k.createdAt ? new Date(k.createdAt).toISOString() : new Date().toISOString(),
+      lastUsedAt: k.lastUsedAt ? new Date(k.lastUsedAt).toISOString() : null,
+      expiresAt: k.expiresAt ? new Date(k.expiresAt).toISOString() : null,
     }));
   } catch (error) {
-    console.error("[getApiKeysQuery] Failed to fetch API keys (table may not exist yet):", error);
+    console.error("[getApiKeysQuery] Failed to fetch API keys:", error);
     return [];
   }
 }

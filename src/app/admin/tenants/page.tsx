@@ -1,12 +1,12 @@
 import { auth } from "@/auth";
 import { redirect } from "next/navigation";
-import { PrismaClient } from "@prisma/client";
+import { db } from "@/db";
+import { tenant } from "@/db/schema";
+import { desc } from "drizzle-orm";
 import CreateTenantForm from "./CreateTenantForm";
 import TenantsTable from "./TenantsTable";
 import Link from "next/link";
 import { Button } from "@/components/ui/Button";
-
-const prisma = new PrismaClient();
 
 export default async function TenantsPage() {
   const session = await auth();
@@ -20,9 +20,14 @@ export default async function TenantsPage() {
     redirect("/admin");
   }
 
-  const tenants = await prisma.tenant.findMany({
-    orderBy: { createdAt: 'desc' }
+  const rawTenants = await db.query.tenant.findMany({
+    orderBy: [desc(tenant.createdAt)]
   });
+
+  const tenants = rawTenants.map((t) => ({
+    ...t,
+    createdAt: new Date(t.createdAt)
+  }));
 
   return (
     <main className="flex flex-col flex-1 p-6 h-full bg-amber-50">

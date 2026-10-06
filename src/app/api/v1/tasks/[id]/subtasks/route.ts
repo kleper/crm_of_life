@@ -1,7 +1,6 @@
 import { authenticateApiKey, apiError, apiSuccess } from "@/lib/api-auth";
-import { PrismaClient } from "@prisma/client";
-
-const prisma = new PrismaClient();
+import { db } from "@/db";
+import { subtask } from "@/db/schema";
 
 interface RouteContext {
   params: Promise<{ id: string }>;
@@ -15,12 +14,12 @@ export async function POST(request: Request, { params }: RouteContext) {
   const { id } = await params;
 
   try {
-    const task = await prisma.task.findFirst({
-      where: { id, tenantId },
-      include: { subtasks: { select: { id: true } } },
+    const foundTask = await db.query.task.findFirst({
+      where: (t, { and, eq }) => and(eq(t.id, id), eq(t.tenantId, tenantId)),
+      with: { subtasks: true },
     });
 
-    if (!task) {
+    if (!foundTask) {
       return apiError("Tarea no encontrada en la organización.", 404);
     }
 
@@ -45,16 +44,23 @@ export async function POST(request: Request, { params }: RouteContext) {
       }
     }
 
-    const subtask = await prisma.subtask.create({
-      data: {
+    const subtaskId = crypto.randomUUID();
+    const now = new Date().toISOString();
+
+    const [createdSubtask] = await db
+      .insert(subtask)
+      .values({
+        id: subtaskId,
         taskId: id,
         title: title.trim(),
-        dueDate: parsedDueDate,
-        order: task.subtasks.length,
-      },
-    });
+        dueDate: parsedDueDate ? parsedDueDate.toISOString() : null,
+        order: (foundTask.subtasks || []).length,
+        completed: false,
+        createdAt: now,
+      })
+      .returning();
 
-    return apiSuccess({ subtask }, 201);
+    return apiSuccess({ subtask: createdSubtask }, 201);
   } catch (error) {
     console.error("Error creating subtask via API:", error);
     return apiError("Error interno al crear la subtarea.", 500);

@@ -1,26 +1,26 @@
 "use server";
 
-import { PrismaClient } from "@prisma/client"
-
-const prisma = new PrismaClient()
+import { db } from "@/db";
+import { task } from "@/db/schema";
+import { eq } from "drizzle-orm";
 
 export async function getTaskCollaborationSummary(taskId: string) {
-  const task = await prisma.task.findUnique({
-    where: { id: taskId },
-    include: {
-      collaborators: {
-        include: { user: true }
+  const foundTask = await db.query.task.findFirst({
+    where: eq(task.id, taskId),
+    with: {
+      taskCollaborators: {
+        with: { user: true }
       },
       subtasks: true
     }
   });
 
-  if (!task) return [];
+  if (!foundTask) return [];
 
-  const subtasks = task.subtasks;
+  const subtasks = foundTask.subtasks || [];
   const completedSubtasksCount = subtasks.filter(s => s.completed).length;
 
-  const summary = task.collaborators.map(collab => {
+  const summary = (foundTask.taskCollaborators || []).map(collab => {
     const userId = collab.userId;
     const assignedCount = subtasks.filter(s => s.assignedToUserId === userId).length;
     const completedCount = subtasks.filter(s => s.completedByUserId === userId).length;
@@ -32,13 +32,14 @@ export async function getTaskCollaborationSummary(taskId: string) {
 
     return {
       userId,
-      name: collab.user.name || "Usuario",
-      image: collab.user.image,
+      name: collab.user?.name || "Usuario",
+      image: collab.user?.image || null,
       assignedCount,
       completedCount,
       percentage
-    }
+    };
   });
 
   return summary;
 }
+

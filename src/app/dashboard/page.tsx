@@ -1,6 +1,8 @@
 import { auth } from "@/auth"
 import { redirect } from "next/navigation"
-import { PrismaClient } from "@prisma/client"
+import { db } from "@/db"
+import { user } from "@/db/schema"
+import { eq } from "drizzle-orm"
 import DashboardClient from "./DashboardClient"
 import {
   getProductivitySummary,
@@ -39,8 +41,7 @@ export default async function DashboardPage() {
   const userId = session.user.id as string;
 
   // Prevención de "Ghost Sessions" (cuando se hace un reset de la BD pero el navegador retiene el JWT)
-  const prisma = new PrismaClient();
-  const dbUser = await prisma.user.findUnique({ where: { id: userId } });
+  const dbUser = await db.query.user.findFirst({ where: eq(user.id, userId) });
   if (!dbUser) {
     redirect("/api/auth/signout");
   }

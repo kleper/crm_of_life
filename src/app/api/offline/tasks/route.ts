@@ -1,8 +1,8 @@
 import { auth } from "@/auth";
-import { PrismaClient } from "@prisma/client";
+import { db } from "@/db";
+import { task } from "@/db/schema";
+import { eq, desc } from "drizzle-orm";
 import { NextResponse } from "next/server";
-
-const prisma = new PrismaClient();
 
 export async function GET() {
   const session = await auth();
@@ -18,12 +18,12 @@ export async function GET() {
   }
 
   try {
-    const tasks = await prisma.task.findMany({
-      where: { tenantId },
-      include: {
+    const tasks = await db.query.task.findMany({
+      where: eq(task.tenantId, tenantId),
+      with: {
         category: true,
       },
-      orderBy: { createdAt: 'desc' }
+      orderBy: [desc(task.createdAt)]
     });
 
     return NextResponse.json({ tasks });

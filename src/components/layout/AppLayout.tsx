@@ -1,13 +1,11 @@
 import { auth } from "@/auth";
 import NavigationClient from "./NavigationClient";
-import { PrismaClient } from "@prisma/client";
+import { db } from "@/db";
 import { ConnectionStatusBanner } from "../ConnectionStatusBanner";
 import { getUnreadNotificationsCount } from "@/features/notifications/actions";
 import NotificationSoundListener from "./NotificationSoundListener";
 import { PushSubscriptionGuardian } from "../PushSubscriptionGuardian";
 import { ToastContainer } from "../ui/ToastContainer";
-
-const prisma = new PrismaClient();
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const session = await auth();
@@ -24,15 +22,15 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const userName = session.user.name || "Usuario";
   const userId = session.user.id as string;
 
-  const dbUser = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { notificationSoundsEnabled: true }
+  const dbUser = await db.query.user.findFirst({
+    where: (u, { eq }) => eq(u.id, userId),
+    columns: { notificationSoundsEnabled: true }
   });
   const soundsEnabled = dbUser?.notificationSoundsEnabled ?? true;
 
-  const userTenantsData = await prisma.tenantUser.findMany({
-    where: { userId },
-    include: { tenant: true },
+  const userTenantsData = await db.query.tenantUser.findMany({
+    where: (tu, { eq }) => eq(tu.userId, userId),
+    with: { tenant: true },
   });
 
   const userTenants = userTenantsData.map(tu => ({

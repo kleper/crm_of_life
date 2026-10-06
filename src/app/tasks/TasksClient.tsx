@@ -2,7 +2,7 @@
 
 import { useState, useOptimistic, useTransition, useCallback } from "react";
 import { DndContext, DragEndEvent, pointerWithin, useSensor, useSensors, PointerSensor } from "@dnd-kit/core";
-import { TaskStatus } from "@prisma/client";
+import { TaskStatus } from "@/db/schema";
 import { updateTaskStatus, createTask, GamificationResult } from "@/features/tasks/actions";
 import { addPendingMutation } from "@/lib/idb";
 import { subscribeToPushNotifications } from "@/lib/pushClient";

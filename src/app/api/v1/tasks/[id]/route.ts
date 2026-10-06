@@ -1,9 +1,9 @@
 import { authenticateApiKey, apiError, apiSuccess } from "@/lib/api-auth";
-import { PrismaClient, TaskStatus } from "@prisma/client";
 import { calculateLevel } from "@/lib/gamification";
 import { sendPushToUser } from "@/lib/push";
-
-const prisma = new PrismaClient();
+import { db } from "@/db";
+import { task, userStats, notification } from "@/db/schema";
+import { and, eq } from "drizzle-orm";
 
 interface RouteContext {
   params: Promise<{ id: string }>;
@@ -17,32 +17,39 @@ export async function GET(request: Request, { params }: RouteContext) {
   const { id } = await params;
 
   try {
-    const task = await prisma.task.findFirst({
-      where: { id, tenantId },
-      include: {
+    const foundTask = await db.query.task.findFirst({
+      where: (t, { and, eq }) => and(eq(t.id, id), eq(t.tenantId, tenantId)),
+      with: {
         category: true,
-        assignee: {
-          select: { id: true, name: true, email: true, image: true },
+        user_assignedTo: {
+          columns: { id: true, name: true, email: true, image: true },
         },
-        creator: {
-          select: { id: true, name: true, email: true },
+        user_createdByUserId: {
+          columns: { id: true, name: true, email: true },
         },
-        collaborators: {
-          include: {
-            user: { select: { id: true, name: true, email: true, image: true } },
+        taskCollaborators: {
+          with: {
+            user: { columns: { id: true, name: true, email: true, image: true } },
           },
         },
         subtasks: {
-          orderBy: { order: "asc" },
+          orderBy: (st, { asc }) => [asc(st.order)],
         },
       },
     });
 
-    if (!task) {
+    if (!foundTask) {
       return apiError("Tarea no encontrada en la organización.", 404);
     }
 
-    return apiSuccess({ task });
+    const formattedTask = {
+      ...foundTask,
+      assignee: foundTask.user_assignedTo,
+      creator: foundTask.user_createdByUserId,
+      collaborators: foundTask.taskCollaborators,
+    };
+
+    return apiSuccess({ task: formattedTask });
   } catch (error) {
     console.error("Error retrieving task via API:", error);
     return apiError("Error interno al obtener la tarea.", 500);
@@ -64,8 +71,8 @@ export async function PATCH(request: Request, { params }: RouteContext) {
   }
 
   try {
-    const existingTask = await prisma.task.findFirst({
-      where: { id, tenantId },
+    const existingTask = await db.query.task.findFirst({
+      where: (t, { and, eq }) => and(eq(t.id, id), eq(t.tenantId, tenantId)),
     });
 
     if (!existingTask) {
@@ -83,7 +90,9 @@ export async function PATCH(request: Request, { params }: RouteContext) {
       status,
     } = body;
 
-    const updateData: any = {};
+    const updateData: any = {
+      updatedAt: new Date().toISOString(),
+    };
 
     if (title !== undefined) {
       if (typeof title !== "string" || !title.trim()) {
@@ -111,7 +120,7 @@ export async function PATCH(request: Request, { params }: RouteContext) {
         if (isNaN(d.getTime())) {
           return apiError("Formato de fecha 'dueDate' inválido.", 400);
         }
-        updateData.dueDate = d;
+        updateData.dueDate = d.toISOString();
       }
     }
 
@@ -121,8 +130,8 @@ export async function PATCH(request: Request, { params }: RouteContext) {
 
     if (categoryId !== undefined) {
       if (categoryId) {
-        const cat = await prisma.category.findFirst({
-          where: { id: categoryId, tenantId },
+        const cat = await db.query.category.findFirst({
+          where: (c, { and, eq }) => and(eq(c.id, categoryId), eq(c.tenantId, tenantId)),
         });
         if (!cat) {
           return apiError("La categoría especificada no existe en la organización.", 400);
@@ -136,8 +145,8 @@ export async function PATCH(request: Request, { params }: RouteContext) {
     let reassigned = false;
     if (assignedTo !== undefined) {
       if (assignedTo) {
-        const member = await prisma.tenantUser.findUnique({
-          where: { tenantId_userId: { tenantId, userId: assignedTo } },
+        const member = await db.query.tenantUser.findFirst({
+          where: (tu, { and, eq }) => and(eq(tu.tenantId, tenantId), eq(tu.userId, assignedTo)),
         });
         if (!member) {
           return apiError("El usuario asignado no pertenece a la organización.", 400);
@@ -154,39 +163,49 @@ export async function PATCH(request: Request, { params }: RouteContext) {
     let gamificationResult: any = null;
 
     if (status !== undefined) {
-      if (!Object.values(TaskStatus).includes(status)) {
+      if (!["TODO", "IN_PROGRESS", "DONE"].includes(status)) {
         return apiError("Estado inválido. Opciones: TODO, IN_PROGRESS, DONE.", 400);
       }
       updateData.status = status;
 
       // When marking as DONE
-      if (status === TaskStatus.DONE && existingTask.status !== TaskStatus.DONE) {
-        updateData.completedAt = new Date();
+      if (status === "DONE" && existingTask.status !== "DONE") {
+        updateData.completedAt = new Date().toISOString();
 
         // Award gamification points to the assignee or the actor
         const targetUserId = existingTask.assignedTo || userId;
         try {
-          let userStats = await prisma.userStats.findUnique({
-            where: { userId_tenantId: { userId: targetUserId, tenantId } },
+          let currentStats = await db.query.userStats.findFirst({
+            where: (s, { and, eq }) => and(eq(s.userId, targetUserId), eq(s.tenantId, tenantId)),
           });
 
-          if (!userStats) {
-            userStats = await prisma.userStats.create({
-              data: { userId: targetUserId, tenantId },
-            });
+          if (!currentStats) {
+            const [createdStats] = await db
+              .insert(userStats)
+              .values({
+                id: crypto.randomUUID(),
+                userId: targetUserId,
+                tenantId,
+                totalPoints: 0,
+                currentLevel: 1,
+                currentStreak: 0,
+                collaborationPoints: 0,
+              })
+              .returning();
+            currentStats = createdStats;
           }
 
           const pointsToAdd = updateData.points || existingTask.points;
-          const prevTotal = userStats.totalPoints;
+          const prevTotal = currentStats.totalPoints;
           const newTotal = prevTotal + pointsToAdd;
-          const prevLevel = userStats.currentLevel;
+          const prevLevel = currentStats.currentLevel;
           const newLevel = calculateLevel(newTotal);
 
           // Update streak
           const today = new Date();
-          let newStreak = userStats.currentStreak;
-          if (userStats.lastCompletionDate) {
-            const last = new Date(userStats.lastCompletionDate);
+          let newStreak = currentStats.currentStreak;
+          if (currentStats.lastCompletionDate) {
+            const last = new Date(currentStats.lastCompletionDate);
             const diffDays = Math.floor((today.getTime() - last.getTime()) / (1000 * 3600 * 24));
             if (diffDays === 1) {
               newStreak += 1;
@@ -197,15 +216,15 @@ export async function PATCH(request: Request, { params }: RouteContext) {
             newStreak = 1;
           }
 
-          await prisma.userStats.update({
-            where: { userId_tenantId: { userId: targetUserId, tenantId } },
-            data: {
+          await db
+            .update(userStats)
+            .set({
               totalPoints: newTotal,
               currentLevel: newLevel,
               currentStreak: newStreak,
-              lastCompletionDate: today,
-            },
-          });
+              lastCompletionDate: today.toISOString(),
+            })
+            .where(eq(userStats.id, currentStats.id));
 
           gamificationResult = {
             pointsEarned: pointsToAdd,
@@ -217,47 +236,54 @@ export async function PATCH(request: Request, { params }: RouteContext) {
         } catch (gError) {
           console.error("Error updating gamification in API:", gError);
         }
-      } else if (status !== TaskStatus.DONE && existingTask.status === TaskStatus.DONE) {
+      } else if (status !== "DONE" && existingTask.status === "DONE") {
         updateData.completedAt = null;
       }
     }
 
-    const updatedTask = await prisma.task.update({
-      where: { id },
-      data: updateData,
-      include: {
+    await db.update(task).set(updateData).where(eq(task.id, id));
+
+    const updatedTask = await db.query.task.findFirst({
+      where: (t, { eq }) => eq(t.id, id),
+      with: {
         category: true,
-        assignee: {
-          select: { id: true, name: true, email: true, image: true },
+        user_assignedTo: {
+          columns: { id: true, name: true, email: true, image: true },
         },
-        creator: {
-          select: { id: true, name: true, email: true },
+        user_createdByUserId: {
+          columns: { id: true, name: true, email: true },
         },
         subtasks: {
-          orderBy: { order: "asc" },
+          orderBy: (st, { asc }) => [asc(st.order)],
         },
       },
     });
+
+    const formattedTask = {
+      ...updatedTask,
+      assignee: updatedTask?.user_assignedTo,
+      creator: updatedTask?.user_createdByUserId,
+    };
 
     // Notify if reassigned
     if (reassigned && updateData.assignedTo) {
       try {
         const creatorName = user.name || "Un miembro del equipo";
-        await prisma.notification.create({
-          data: {
-            userId: updateData.assignedTo,
-            organizationId: tenantId,
-            type: "TASK_DUE_SOON",
-            title: "📌 Nueva Tarea Asignada",
-            body: `${creatorName} te asignó la tarea: "${updatedTask.title}".`,
-            link: "/tasks",
-            read: false,
-          },
+        await db.insert(notification).values({
+          id: crypto.randomUUID(),
+          userId: updateData.assignedTo,
+          organizationId: tenantId,
+          type: "TASK_DUE_SOON",
+          title: "📌 Nueva Tarea Asignada",
+          body: `${creatorName} te asignó la tarea: "${formattedTask.title}".`,
+          link: "/tasks",
+          read: false,
+          createdAt: new Date().toISOString(),
         });
 
         await sendPushToUser(updateData.assignedTo, {
           title: "📌 Nueva Tarea Asignada",
-          body: `${creatorName} te asignó: "${updatedTask.title}".`,
+          body: `${creatorName} te asignó: "${formattedTask.title}".`,
           url: "/tasks",
         });
       } catch (err) {
@@ -266,7 +292,7 @@ export async function PATCH(request: Request, { params }: RouteContext) {
     }
 
     return apiSuccess({
-      task: updatedTask,
+      task: formattedTask,
       ...(gamificationResult ? { gamification: gamificationResult } : {}),
     });
   } catch (error) {
@@ -283,17 +309,15 @@ export async function DELETE(request: Request, { params }: RouteContext) {
   const { id } = await params;
 
   try {
-    const existing = await prisma.task.findFirst({
-      where: { id, tenantId },
+    const existing = await db.query.task.findFirst({
+      where: (t, { and, eq }) => and(eq(t.id, id), eq(t.tenantId, tenantId)),
     });
 
     if (!existing) {
       return apiError("Tarea no encontrada en la organización.", 404);
     }
 
-    await prisma.task.delete({
-      where: { id },
-    });
+    await db.delete(task).where(and(eq(task.id, id), eq(task.tenantId, tenantId)));
 
     return apiSuccess({
       success: true,

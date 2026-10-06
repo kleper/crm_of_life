@@ -1,11 +1,11 @@
 import { auth } from "@/auth";
 import { redirect } from "next/navigation";
-import { PrismaClient } from "@prisma/client";
+import { db } from "@/db";
+import { tenantUser } from "@/db/schema";
+import { eq, desc } from "drizzle-orm";
 import CreateUserForm from "./CreateUserForm";
 import Link from "next/link";
 import { Button } from "@/components/ui/Button";
-
-const prisma = new PrismaClient();
 
 export default async function UsersPage() {
   const session = await auth();
@@ -39,10 +39,10 @@ export default async function UsersPage() {
     );
   }
 
-  const tenantUsers = await prisma.tenantUser.findMany({
-    where: { tenantId: currentTenantId },
-    include: { user: true },
-    orderBy: { createdAt: 'desc' }
+  const tenantUsers = await db.query.tenantUser.findMany({
+    where: eq(tenantUser.tenantId, currentTenantId),
+    with: { user: true },
+    orderBy: [desc(tenantUser.createdAt)]
   });
 
   return (
@@ -83,11 +83,11 @@ export default async function UsersPage() {
                 <tr key={tu.id} className={`block md:table-row border-b border-slate-200 md:border-slate-100 transition-colors hover:bg-amber-50 ${idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'} p-4 md:p-0`}>
                   <td className="flex md:table-cell justify-between items-center md:p-4 text-slate-700 font-bold mb-2 md:mb-0">
                     <span className="md:hidden text-xs font-black text-amber-900 uppercase tracking-wider">Nombre</span>
-                    <span className="text-right">{tu.user.name || "Sin nombre"}</span>
+                    <span className="text-right">{tu.user?.name || "Sin nombre"}</span>
                   </td>
                   <td className="flex md:table-cell justify-between items-center md:p-4 text-slate-600 font-medium mb-2 md:mb-0">
                     <span className="md:hidden text-xs font-black text-amber-900 uppercase tracking-wider">Email</span>
-                    <span className="text-right truncate max-w-[200px] sm:max-w-none">{tu.user.email}</span>
+                    <span className="text-right truncate max-w-[200px] sm:max-w-none">{tu.user?.email}</span>
                   </td>
                   <td className="flex md:table-cell justify-between items-center md:p-4 mb-2 md:mb-0">
                     <span className="md:hidden text-xs font-black text-amber-900 uppercase tracking-wider">Rol</span>

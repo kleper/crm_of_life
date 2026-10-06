@@ -1,7 +1,8 @@
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
-import { PrismaClient } from "@prisma/client";
-const prisma = new PrismaClient();
+import { db } from "@/db";
+import { tenantUser } from "@/db/schema";
+import { eq } from "drizzle-orm";
 import KudosClient from "./KudosClient";
 import { getReceivedKudos, getSentKudos, getKudoSummary, getPublicKudoWall } from "@/features/kudos/actions";
 
@@ -18,9 +19,9 @@ export default async function KudosPage() {
   const summary = await getKudoSummary(currentUserId, currentTenantId);
   const publicWall = await getPublicKudoWall(currentTenantId, 20);
 
-  const tenantUsers = await prisma.tenantUser.findMany({
-    where: { tenantId: currentTenantId },
-    include: { user: { select: { id: true, name: true, image: true, email: true } } }
+  const tenantUsers = await db.query.tenantUser.findMany({
+    where: eq(tenantUser.tenantId, currentTenantId),
+    with: { user: { columns: { id: true, name: true, image: true, email: true } } }
   });
 
   return (

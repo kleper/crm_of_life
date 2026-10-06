@@ -2,6 +2,9 @@ import { auth } from "@/auth";
 import { redirect } from "next/navigation";
 import TasksClient from "./TasksClient";
 import { getTasksForCurrentUser, getUserStats, getCategories } from "@/features/tasks/actions";
+import { db } from "@/db";
+import { tenantUser } from "@/db/schema";
+import { eq } from "drizzle-orm";
 
 export default async function TasksPage() {
   const session = await auth();
@@ -15,11 +18,13 @@ export default async function TasksPage() {
   const stats = await getUserStats();
   const categories = await getCategories();
   
-  const { PrismaClient } = await import("@prisma/client");
-  const prisma = new PrismaClient();
-  const tenantUsers = await prisma.tenantUser.findMany({
-    where: { tenantId: currentTenantId },
-    include: { user: { select: { id: true, name: true, image: true } } }
+  const tenantUsers = await db.query.tenantUser.findMany({
+    where: eq(tenantUser.tenantId, currentTenantId),
+    with: {
+      user: {
+        columns: { id: true, name: true, image: true }
+      }
+    }
   });
 
   return (

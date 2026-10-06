@@ -1,7 +1,7 @@
 "use client";
 
 import { useDroppable } from "@dnd-kit/core";
-import { TaskStatus } from "@prisma/client";
+import { TaskStatus } from "@/db/schema";
 import TaskCard from "./TaskCard";
 import Icons from "@/components/ui/Icons";
 

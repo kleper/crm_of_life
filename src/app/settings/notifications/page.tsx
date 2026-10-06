@@ -1,22 +1,23 @@
 import { auth } from "@/auth";
-import { PrismaClient } from "@prisma/client";
+import { db } from "@/db";
+import { user, pushSubscription } from "@/db/schema";
+import { eq, sql } from "drizzle-orm";
 import NotificationsClient from "./NotificationsClient";
-
-const prisma = new PrismaClient();
 
 export default async function NotificationsSettingsPage() {
   const session = await auth();
   if (!session?.user) return null;
 
   const userId = session.user.id as string;
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { notificationSoundsEnabled: true }
+  const foundUser = await db.query.user.findFirst({
+    where: eq(user.id, userId),
+    columns: { notificationSoundsEnabled: true }
   });
 
-  const pushSubscriptions = await prisma.pushSubscription.count({
-    where: { userId }
-  });
+  const [{ count: pushSubscriptions }] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(pushSubscription)
+    .where(eq(pushSubscription.userId, userId));
 
   return (
     <div className="p-4 md:p-8 max-w-4xl mx-auto space-y-6">
@@ -26,7 +27,7 @@ export default async function NotificationsSettingsPage() {
       </div>
       
       <NotificationsClient 
-        initialSoundsEnabled={user?.notificationSoundsEnabled ?? true} 
+        initialSoundsEnabled={foundUser?.notificationSoundsEnabled ?? true} 
         activeSubscriptionsCount={pushSubscriptions} 
       />
     </div>

@@ -1,4 +1,4 @@
-import { KudoType } from "@prisma/client";
+import { KudoType } from "@/db/schema";
 
 export interface KudoMetadata {
   icon: string;

@@ -1,8 +1,8 @@
 import { auth } from "@/auth";
-import { PrismaClient } from "@prisma/client";
+import { db } from "@/db";
+import { pushSubscription } from "@/db/schema";
+import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
-
-const prisma = new PrismaClient();
 
 export async function POST(req: Request) {
   const session = await auth();
@@ -26,24 +26,31 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Invalid subscription format" }, { status: 400 });
     }
 
-    // Upsert: create if new, update keys if the endpoint already exists
-    // This handles re-subscriptions after browser/OS purges the subscription
-    await prisma.pushSubscription.upsert({
-      where: { endpoint: subscription.endpoint },
-      update: {
-        userId,
-        organizationId,
-        p256dh: subscription.keys.p256dh,
-        auth: subscription.keys.auth,
-      },
-      create: {
+    const existing = await db.query.pushSubscription.findFirst({
+      where: eq(pushSubscription.endpoint, subscription.endpoint)
+    });
+
+    if (existing) {
+      await db
+        .update(pushSubscription)
+        .set({
+          userId,
+          organizationId,
+          p256dh: subscription.keys.p256dh,
+          auth: subscription.keys.auth,
+        })
+        .where(eq(pushSubscription.id, existing.id));
+    } else {
+      await db.insert(pushSubscription).values({
+        id: crypto.randomUUID(),
         userId,
         organizationId,
         endpoint: subscription.endpoint,
         p256dh: subscription.keys.p256dh,
         auth: subscription.keys.auth,
-      },
-    });
+        createdAt: new Date().toISOString(),
+      });
+    }
 
     return NextResponse.json({ success: true });
   } catch (error) {

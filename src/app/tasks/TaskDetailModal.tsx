@@ -10,7 +10,7 @@ import { convertTaskToRecurring } from "@/features/tasks/recurring-actions";
 import { getTaskCollaborationSummary } from "@/features/tasks/queries";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { calculateTaskProgress } from "@/lib/subtasks";
-import { TaskStatus } from "@prisma/client";
+import { TaskStatus } from "@/db/schema";
 import { toast } from "@/lib/toast";
 import { Toast } from "@/components/ui/Toast";
 import SendKudoModal from "@/components/kudos/SendKudoModal";

@@ -1,7 +1,5 @@
 import { authenticateApiKey, apiError, apiSuccess } from "@/lib/api-auth";
-import { PrismaClient } from "@prisma/client";
-
-const prisma = new PrismaClient();
+import { db } from "@/db";
 
 export async function GET(request: Request) {
   const authRes = await authenticateApiKey(request);
@@ -10,11 +8,11 @@ export async function GET(request: Request) {
   const { tenantId } = authRes.context;
 
   try {
-    const tenantMembers = await prisma.tenantUser.findMany({
-      where: { tenantId },
-      include: {
+    const tenantMembers = await db.query.tenantUser.findMany({
+      where: (tu, { eq }) => eq(tu.tenantId, tenantId),
+      with: {
         user: {
-          select: {
+          columns: {
             id: true,
             name: true,
             email: true,
@@ -22,7 +20,7 @@ export async function GET(request: Request) {
           },
         },
       },
-      orderBy: { createdAt: "asc" },
+      orderBy: (tu, { asc }) => [asc(tu.createdAt)],
     });
 
     const users = tenantMembers.map((tm) => ({

@@ -11,7 +11,7 @@
 - **Frontend & Estilos**: React 19, Tailwind CSS v4. Uso estricto de diseño plano (`rounded-none`).
 - **Autenticación**: Auth.js (NextAuth) v5 usando el adaptador de Prisma y estrategia de sesión basada en JWT (JSON Web Tokens).
 - **Base de Datos**: PostgreSQL 18.
-- **ORM**: Prisma (con `prisma/client` y `@auth/prisma-adapter`).
+- **ORM**: Drizzle ORM (con driver `postgres.js` puro en JS y `@auth/drizzle-adapter`). Sin dependencias de motores binarios nativos ni WASM.
 - **PWA (Progressive Web App)**: Serwist para inyección de Service Workers y cacheo inteligente offline/online.
 - **Contenedores y Despliegue**: Docker y Docker Compose usando el modo de salida `standalone` de Next.js para optimizar la imagen final a producción.
 
@@ -38,7 +38,7 @@ La estructura de base de datos define tres entidades primordiales en el flujo de
 
 Para prevenir bloqueos de caché en Next.js (App Router) al cambiar de una organización a otra, se implementa el siguiente flujo técnico:
 
-1. **Lectura Dinámica**: Al acceder a la ruta `/select-tenant`, un componente servidor consulta **directamente a PostgreSQL vía Prisma** (`prisma.tenantUser.findMany`) los Tenants activos del usuario. Esto asegura que si el Súper Admin le acaba de otorgar acceso a un nuevo espacio, el usuario lo verá inmediatamente, ignorando cualquier `Session` JWT que haya quedado desactualizada.
+1. **Lectura Dinámica**: Al acceder a la ruta `/select-tenant`, un componente servidor consulta **directamente a PostgreSQL vía Drizzle** (`db.query.tenantUser.findMany`) los Tenants activos del usuario. Esto asegura que si el Súper Admin le acaba de otorgar acceso a un nuevo espacio, el usuario lo verá inmediatamente, ignorando cualquier `Session` JWT que haya quedado desactualizada.
 2. **Actualización del JWT Client-Side**: Al seleccionar el entorno, la función `update()` de `next-auth/react` sobreescribe la cookie de sesión insertando el `selectedTenantId` y `selectedTenantRole` para uso inmediato.
 3. **Hard Navigation**: En lugar de utilizar `router.push()` (que podría causar una navegación "suave" cacheada), se lanza un `window.location.href = "/tasks"` forzando al motor de Next.js a re-leer el nuevo JWT en la solicitud inicial al servidor.
 
@@ -119,14 +119,14 @@ sudo docker compose up --build -d
 ```
 
 ### 4. Configurar la Base de Datos
-Una vez que los contenedores estén corriendo, debes inyectar la estructura de la base de datos (schema) y crear tu Súper Administrador.
+Una vez que los contenedores estén corriendo, debes aplicar las migraciones de base de datos de Drizzle y crear tu Súper Administrador inicial.
 
 ```bash
-# Sincronizar el esquema de Prisma con la base de datos
-sudo docker exec -it crm_of_life-app-1 sh -c "npx --yes prisma@6.19.3 migrate deploy"
+# Aplicar migraciones de base de datos con Drizzle
+docker compose exec app npm run db:migrate
 
 # Ejecutar el Seed inicial (Crea el super administrador usando el .env)
-sudo docker exec -it crm_of_life-app-1 sh -c "npx --yes tsx prisma/seed.ts"
+docker compose exec app npm run db:seed
 ```
 
 ### 5. Configurar Tareas Automáticas (Cron Jobs)

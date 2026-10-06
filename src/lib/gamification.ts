@@ -23,31 +23,32 @@ export function calculateLevelProgress(totalPoints: number, currentLevel: number
 
 // Helper para otorgar puntos por colaboración (ej. al completar una microtarea)
 export async function awardCollaborationPoints(userId: string, tenantId: string, points: number) {
-  const { PrismaClient } = await import('@prisma/client');
-  const prisma = new PrismaClient();
+  const { db } = await import('@/db');
+  const { userStats } = await import('@/db/schema');
+  const { eq, and } = await import('drizzle-orm');
 
-  let userStats = await prisma.userStats.findUnique({
-    where: { userId_tenantId: { userId, tenantId } }
+  let stats = await db.query.userStats.findFirst({
+    where: and(eq(userStats.userId, userId), eq(userStats.tenantId, tenantId))
   });
 
-  if (!userStats) {
-    userStats = await prisma.userStats.create({
-      data: { userId, tenantId }
-    });
+  if (!stats) {
+    const [created] = await db.insert(userStats).values({
+      id: crypto.randomUUID(),
+      userId,
+      tenantId,
+    }).returning();
+    stats = created;
   }
 
-  const newTotalPoints = userStats.totalPoints + points;
-  const newCollaborationPoints = userStats.collaborationPoints + points;
+  const newTotalPoints = Math.max(0, stats.totalPoints + points);
+  const newCollaborationPoints = Math.max(0, stats.collaborationPoints + points);
   const newLevel = calculateLevel(newTotalPoints);
 
-  await prisma.userStats.update({
-    where: { userId_tenantId: { userId, tenantId } },
-    data: {
-      totalPoints: newTotalPoints,
-      collaborationPoints: newCollaborationPoints,
-      currentLevel: newLevel
-    }
-  });
+  await db.update(userStats).set({
+    totalPoints: newTotalPoints,
+    collaborationPoints: newCollaborationPoints,
+    currentLevel: newLevel,
+  }).where(eq(userStats.id, stats.id));
 
   return { newLevel, newTotalPoints };
 }

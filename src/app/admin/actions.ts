@@ -1,13 +1,11 @@
 "use server"
 
-import { auth } from "@/auth"
-import { PrismaClient } from "@prisma/client"
+import { auth, signOut } from "@/auth"
+import { db } from "@/db"
+import { tenant, user, tenantUser } from "@/db/schema"
+import { eq, and } from "drizzle-orm"
 import { revalidatePath } from "next/cache"
 import bcrypt from "bcryptjs"
-
-const prisma = new PrismaClient()
-
-import { signOut } from "@/auth"
 
 export async function createTenantAction(formData: FormData) {
   const session = await auth()
@@ -25,38 +23,45 @@ export async function createTenantAction(formData: FormData) {
     throw new Error("Faltan campos obligatorios para crear la organización o el administrador")
   }
 
+  const now = new Date().toISOString()
+  const tenantId = crypto.randomUUID()
+
   // Create the tenant
-  const tenant = await prisma.tenant.create({
-    data: { name }
-  })
+  const [createdTenant] = await db.insert(tenant).values({
+    id: tenantId,
+    name,
+    createdAt: now,
+    updatedAt: now,
+  }).returning();
 
   const hashedPassword = await bcrypt.hash(adminPassword, 10)
 
   // Find or create the user
-  let user = await prisma.user.findUnique({
-    where: { email: adminEmail }
-  })
+  let existingUser = await db.query.user.findFirst({
+    where: eq(user.email, adminEmail)
+  });
 
-  if (!user) {
-    user = await prisma.user.create({
-      data: {
-        email: adminEmail,
-        name: adminName,
-        password: hashedPassword,
-      }
-    })
-  } else {
-    // If user exists, optionally update their password/name if needed, or just link them.
+  if (!existingUser) {
+    const [newUser] = await db.insert(user).values({
+      id: crypto.randomUUID(),
+      email: adminEmail,
+      name: adminName || null,
+      password: hashedPassword,
+      createdAt: now,
+      updatedAt: now,
+    }).returning();
+    existingUser = newUser;
   }
 
   // Link user to tenant as TENANT_ADMIN
-  await prisma.tenantUser.create({
-    data: {
-      tenantId: tenant.id,
-      userId: user.id,
-      role: "TENANT_ADMIN"
-    }
-  })
+  await db.insert(tenantUser).values({
+    id: crypto.randomUUID(),
+    tenantId: createdTenant.id,
+    userId: existingUser.id,
+    role: "TENANT_ADMIN",
+    createdAt: now,
+    updatedAt: now,
+  });
 
   revalidatePath("/admin/tenants")
   revalidatePath("/admin")
@@ -72,10 +77,14 @@ export async function updateTenantAction(id: string, name: string) {
     throw new Error("Unauthorized")
   }
 
-  await prisma.tenant.update({
-    where: { id },
-    data: { name }
-  })
+  await db
+    .update(tenant)
+    .set({
+      name,
+      updatedAt: new Date().toISOString(),
+    })
+    .where(eq(tenant.id, id));
+
   revalidatePath("/admin/tenants")
   revalidatePath("/admin")
 }
@@ -86,14 +95,8 @@ export async function deleteTenantAction(id: string) {
     throw new Error("Unauthorized")
   }
 
-  // TenantUser deletion should be handled by cascade or explicitly
-  await prisma.tenantUser.deleteMany({
-    where: { tenantId: id }
-  })
-
-  await prisma.tenant.delete({
-    where: { id }
-  })
+  await db.delete(tenantUser).where(eq(tenantUser.tenantId, id));
+  await db.delete(tenant).where(eq(tenant.id, id));
 
   revalidatePath("/admin/tenants")
   revalidatePath("/admin")
@@ -134,45 +137,49 @@ export async function createUserAction(formData: FormData) {
   }
 
   const hashedPassword = await bcrypt.hash(password, 10)
+  const now = new Date().toISOString()
 
-  let user = await prisma.user.findUnique({
-    where: { email }
-  })
+  let targetUser = await db.query.user.findFirst({
+    where: eq(user.email, email)
+  });
 
-  if (!user) {
-    user = await prisma.user.create({
-      data: {
-        email,
-        name,
-        password: hashedPassword,
-      }
-    })
+  if (!targetUser) {
+    const [newUser] = await db.insert(user).values({
+      id: crypto.randomUUID(),
+      email,
+      name: name || null,
+      password: hashedPassword,
+      createdAt: now,
+      updatedAt: now,
+    }).returning();
+    targetUser = newUser;
   }
 
   // Check if link exists
-  const existingLink = await prisma.tenantUser.findUnique({
-    where: {
-      tenantId_userId: {
-        tenantId: targetTenantId,
-        userId: user.id
-      }
-    }
-  })
+  const existingLink = await db.query.tenantUser.findFirst({
+    where: and(
+      eq(tenantUser.tenantId, targetTenantId),
+      eq(tenantUser.userId, targetUser.id)
+    )
+  });
 
   if (!existingLink) {
-    await prisma.tenantUser.create({
-      data: {
-        tenantId: targetTenantId,
-        userId: user.id,
-        role: role || "USER"
-      }
-    })
+    await db.insert(tenantUser).values({
+      id: crypto.randomUUID(),
+      tenantId: targetTenantId,
+      userId: targetUser.id,
+      role: role || "USER",
+      createdAt: now,
+      updatedAt: now,
+    });
   } else {
-    // Optionally update the role if they already exist in the tenant
-    await prisma.tenantUser.update({
-      where: { id: existingLink.id },
-      data: { role: role || "USER" }
-    })
+    await db
+      .update(tenantUser)
+      .set({
+        role: role || "USER",
+        updatedAt: now,
+      })
+      .where(eq(tenantUser.id, existingLink.id));
   }
 
   revalidatePath("/admin/users")

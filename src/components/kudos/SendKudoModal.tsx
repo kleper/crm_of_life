@@ -5,7 +5,7 @@ import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { getKudoOptions, KudoMetadata } from "@/lib/kudos";
 import { sendKudo } from "@/features/kudos/actions";
-import { KudoType } from "@prisma/client";
+import { KudoType } from "@/db/schema";
 
 interface SendKudoModalProps {
   isOpen: boolean;

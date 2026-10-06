@@ -1,9 +1,7 @@
 import { auth } from "@/auth"
 import { redirect } from "next/navigation"
 import SelectTenantForm from "./SelectTenantForm"
-import { PrismaClient } from "@prisma/client"
-
-const prisma = new PrismaClient()
+import { db } from "@/db"
 
 export default async function SelectTenantPage() {
   const session = await auth();
@@ -17,12 +15,14 @@ export default async function SelectTenantPage() {
     redirect("/dashboard");
   }
 
+  const userId = session.user.id as string;
+
   // Fetch fresh tenants directly from the DB to ensure any newly created tenants by SuperAdmins
   // or newly assigned tenants are accurately reflected.
-  const userTenants = await prisma.tenantUser.findMany({
-    where: { userId: session.user.id },
-    include: { tenant: true }
-  })
+  const userTenants = await db.query.tenantUser.findMany({
+    where: (tu, { eq }) => eq(tu.userId, userId),
+    with: { tenant: true },
+  });
 
   const tenants = userTenants.map(tu => ({
     tenantId: tu.tenantId,
