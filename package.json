@@ -20,6 +20,7 @@
     "@serwist/next": "^9.5.11",
     "bcryptjs": "^3.0.3",
     "countries-and-timezones": "^3.9.0",
+    "dotenv": "^18.0.5",
     "drizzle-orm": "^0.45.3",
     "idb": "^8.0.3",
     "idb-keyval": "^6.2.5",
