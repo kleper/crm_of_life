@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { tenantUser } from "@/db/schema";
 import { eq, desc } from "drizzle-orm";
 import CreateUserForm from "./CreateUserForm";
+import AdminChangePasswordButton from "@/features/password-reset/components/AdminChangePasswordButton";
 import Link from "next/link";
 import { Button } from "@/components/ui/Button";
 
@@ -76,6 +77,7 @@ export default async function UsersPage() {
                 <th className="p-4 font-black text-amber-900 uppercase tracking-wider text-xs">Email</th>
                 <th className="p-4 font-black text-amber-900 uppercase tracking-wider text-xs">Rol</th>
                 <th className="p-4 font-black text-amber-900 uppercase tracking-wider text-xs">Fecha de Creación</th>
+                <th className="p-4 font-black text-amber-900 uppercase tracking-wider text-xs text-right">Acciones</th>
               </tr>
             </thead>
             <tbody className="block md:table-row-group">
@@ -97,15 +99,29 @@ export default async function UsersPage() {
                       {tu.role === 'TENANT_ADMIN' ? 'Admin' : 'Usuario'}
                     </span>
                   </td>
-                  <td className="flex md:table-cell justify-between items-center md:p-4 text-slate-500 font-medium">
+                  <td className="flex md:table-cell justify-between items-center md:p-4 text-slate-500 font-medium mb-2 md:mb-0">
                     <span className="md:hidden text-xs font-black text-amber-900 uppercase tracking-wider">Fecha</span>
                     <span>{new Date(tu.createdAt).toLocaleDateString()}</span>
+                  </td>
+                  <td className="flex md:table-cell justify-between items-center md:p-4 md:text-right">
+                    <span className="md:hidden text-xs font-black text-amber-900 uppercase tracking-wider">Acciones</span>
+                    <div className="flex justify-end">
+                      {tu.user && (!tu.user.isSuperAdmin || isSuperAdmin) ? (
+                        <AdminChangePasswordButton
+                          userId={tu.user.id}
+                          userName={tu.user.name || "Sin nombre"}
+                          userEmail={tu.user.email || ""}
+                        />
+                      ) : (
+                        <span className="text-xs text-slate-400 font-medium">Protegido</span>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}
               {tenantUsers.length === 0 && (
                 <tr className="block md:table-row">
-                  <td colSpan={4} className="block md:table-cell p-8 text-center text-slate-500 font-medium bg-slate-50">No hay usuarios en esta organización.</td>
+                  <td colSpan={5} className="block md:table-cell p-8 text-center text-slate-500 font-medium bg-slate-50">No hay usuarios en esta organización.</td>
                 </tr>
               )}
             </tbody>

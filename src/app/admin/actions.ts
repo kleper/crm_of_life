@@ -2,10 +2,19 @@
 
 import { auth, signOut } from "@/auth"
 import { db } from "@/db"
-import { tenant, user, tenantUser } from "@/db/schema"
-import { eq, and } from "drizzle-orm"
+import { tenant, user, tenantUser, passwordResetToken } from "@/db/schema"
+import { eq, and, isNull } from "drizzle-orm"
 import { revalidatePath } from "next/cache"
 import bcrypt from "bcryptjs"
+
+interface AdminSessionUser {
+  id?: string;
+  isSuperAdmin?: boolean;
+  selectedTenantId?: string;
+  selectedTenantRole?: string;
+}
+
+const MIN_ADMIN_PASSWORD_LENGTH = 8;
 
 export async function createTenantAction(formData: FormData) {
   const session = await auth()
@@ -184,4 +193,102 @@ export async function createUserAction(formData: FormData) {
 
   revalidatePath("/admin/users")
   revalidatePath("/admin")
+}
+
+/**
+ * Resets a user's password from the admin panel, enforcing tenant membership and role boundaries.
+ */
+export async function adminResetUserPasswordAction(input: {
+  targetUserId: string;
+  newPassword: string;
+  confirmPassword: string;
+}): Promise<{ success: boolean; error?: string }> {
+  const session = await auth();
+  const sessionUser = session?.user as AdminSessionUser | undefined;
+
+  if (!sessionUser) {
+    return { success: false, error: "No autorizado." };
+  }
+
+  const isSuperAdmin = Boolean(sessionUser.isSuperAdmin);
+  const currentTenantRole = sessionUser.selectedTenantRole;
+  const currentTenantId = sessionUser.selectedTenantId;
+
+  if (!isSuperAdmin && currentTenantRole !== "TENANT_ADMIN") {
+    return { success: false, error: "No autorizado." };
+  }
+
+  if (!currentTenantId) {
+    return { success: false, error: "No hay una organización activa seleccionada." };
+  }
+
+  const targetUserId = input.targetUserId?.trim();
+  const newPassword = input.newPassword;
+  const confirmPassword = input.confirmPassword;
+
+  if (!targetUserId) {
+    return { success: false, error: "Usuario no encontrado o sin permisos." };
+  }
+
+  if (!newPassword || newPassword.length < MIN_ADMIN_PASSWORD_LENGTH) {
+    return {
+      success: false,
+      error: `La contraseña debe tener al menos ${MIN_ADMIN_PASSWORD_LENGTH} caracteres.`,
+    };
+  }
+
+  if (newPassword !== confirmPassword) {
+    return { success: false, error: "Las contraseñas no coinciden." };
+  }
+
+  const membership = await db.query.tenantUser.findFirst({
+    where: and(
+      eq(tenantUser.tenantId, currentTenantId),
+      eq(tenantUser.userId, targetUserId)
+    ),
+    with: {
+      user: {
+        columns: {
+          id: true,
+          isSuperAdmin: true,
+        },
+      },
+    },
+  });
+
+  if (!membership?.user) {
+    return { success: false, error: "Usuario no encontrado o sin permisos." };
+  }
+
+  if (membership.user.isSuperAdmin && !isSuperAdmin) {
+    return {
+      success: false,
+      error: "No tienes permisos para cambiar la contraseña de un Súper Administrador.",
+    };
+  }
+
+  const hashedPassword = await bcrypt.hash(newPassword, 10);
+  const nowIso = new Date().toISOString();
+
+  await db.transaction(async (tx) => {
+    await tx
+      .update(user)
+      .set({
+        password: hashedPassword,
+        updatedAt: nowIso,
+      })
+      .where(eq(user.id, targetUserId));
+
+    await tx
+      .delete(passwordResetToken)
+      .where(
+        and(
+          eq(passwordResetToken.userId, targetUserId),
+          isNull(passwordResetToken.usedAt)
+        )
+      );
+  });
+
+  revalidatePath("/admin/users");
+  return { success: true };
 }

@@ -8,7 +8,7 @@ export const metadata = {
 
 export default function ApiDocsPage() {
   return (
-    <div className="p-4 sm:p-6 md:p-8 max-w-6xl mx-auto space-y-6">
+    <div className="w-full min-w-0 p-4 sm:p-6 md:p-8 max-w-6xl mx-auto space-y-6">
       <PageHeader
         title="Documentación de la API & MCP"
         description="Especificación OpenAPI 3.1 completa para la gestión de tareas, subtareas, usuarios y categorías. Integra tus aplicaciones o conecta tu asistente de IA mediante el servidor MCP HTTP."

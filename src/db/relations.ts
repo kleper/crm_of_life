@@ -1,5 +1,5 @@
 import { relations } from "drizzle-orm/relations";
-import { user, apiKey, tenant, tenantUser, account, session, project, budget, userReward, task, category, recurringTaskTemplate, userAchievement, achievement, contact, contactInteraction, financeCategory, transaction, contactCategory, userStats, taskCollaborator, subtask, pushSubscription, notification, recurringSubtaskTemplate, kudo } from "./schema";
+import { user, apiKey, tenant, tenantUser, account, session, project, budget, userReward, task, category, recurringTaskTemplate, userAchievement, achievement, contact, contactInteraction, financeCategory, transaction, contactCategory, userStats, taskCollaborator, subtask, pushSubscription, notification, recurringSubtaskTemplate, kudo, passwordResetToken } from "./schema";
 
 export const apiKeyRelations = relations(apiKey, ({one}) => ({
 	user: one(user, {
@@ -44,6 +44,7 @@ export const userRelations = relations(user, ({many}) => ({
 	kudos_toUserId: many(kudo, {
 		relationName: "kudo_toUserId_user_id"
 	}),
+	passwordResetTokens: many(passwordResetToken),
 }));
 
 export const tenantRelations = relations(tenant, ({many}) => ({
@@ -314,5 +315,12 @@ export const kudoRelations = relations(kudo, ({one}) => ({
 	tenant: one(tenant, {
 		fields: [kudo.tenantId],
 		references: [tenant.id]
+	}),
+}));
+
+export const passwordResetTokenRelations = relations(passwordResetToken, ({one}) => ({
+	user: one(user, {
+		fields: [passwordResetToken.userId],
+		references: [user.id]
 	}),
 }));

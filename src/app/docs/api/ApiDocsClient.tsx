@@ -418,16 +418,27 @@ export default function ApiDocsClient() {
     }
   };
 
+  const claudeConfigSnippet = `{
+  "mcpServers": {
+    "crm_of_life": {
+      "url": "https://tu-dominio.com/mcp",
+      "headers": {
+        "Authorization": "Bearer crol_live_tu_clave_aqui"
+      }
+    }
+  }
+}`;
+
   return (
-    <div className="space-y-8">
+    <div className="space-y-6 sm:space-y-8 w-full min-w-0">
       {/* Action Header Banner */}
-      <div className="bg-slate-50 border border-slate-200 p-4 sm:p-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="bg-indigo-100 text-indigo-700 text-xs font-bold px-2 py-0.5 border border-indigo-200">
+      <div className="bg-slate-50 border border-slate-200 rounded-none p-4 sm:p-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 min-w-0">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="bg-indigo-100 text-indigo-700 text-xs font-bold px-2 py-0.5 border border-indigo-200 rounded-none">
               OpenAPI 3.1
             </span>
-            <span className="bg-amber-100 text-amber-800 text-xs font-bold px-2 py-0.5 border border-amber-200">
+            <span className="bg-amber-100 text-amber-800 text-xs font-bold px-2 py-0.5 border border-amber-200 rounded-none">
               MCP HTTP Read-Only
             </span>
           </div>
@@ -440,95 +451,103 @@ export default function ApiDocsClient() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
+        <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-stretch sm:items-center gap-2.5 w-full md:w-auto shrink-0">
           <Link
             href="/settings/api"
-            className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-4 py-2 min-h-[44px] text-xs font-bold uppercase tracking-wider bg-indigo-600 hover:bg-indigo-700 text-white transition-colors"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 min-h-[44px] text-xs font-bold uppercase tracking-wider bg-indigo-600 hover:bg-indigo-700 text-white transition-colors rounded-none"
           >
-            <Icons.Key className="w-4 h-4" /> Mis Claves API
+            <Icons.Key className="w-4 h-4 shrink-0" /> Mis Claves API
           </Link>
           <a
             href="/api/v1/openapi.json"
             target="_blank"
             rel="noopener noreferrer"
-            className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-4 py-2 min-h-[44px] text-xs font-bold uppercase tracking-wider bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 transition-colors"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 min-h-[44px] text-xs font-bold uppercase tracking-wider bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 transition-colors rounded-none"
           >
-            <Icons.ExternalLink className="w-4 h-4" /> openapi.json
+            <Icons.ExternalLink className="w-4 h-4 shrink-0" /> openapi.json
           </a>
         </div>
       </div>
 
       {/* Main Tabs Navigation */}
-      <div className="flex border-b border-slate-200 bg-slate-100 p-1 gap-1">
+      <div className="grid grid-cols-1 sm:grid-cols-3 border border-slate-200 bg-slate-100 p-1 gap-1 rounded-none">
         <button
+          type="button"
           onClick={() => setActiveSection("rest")}
-          className={`flex-1 py-2.5 px-3 min-h-[44px] text-xs font-bold uppercase tracking-wider transition-colors flex items-center justify-center gap-2 ${
+          className={`w-full py-2.5 px-3 min-h-[44px] text-xs font-bold uppercase tracking-wider transition-colors flex items-center justify-center gap-2 text-center cursor-pointer rounded-none ${
             activeSection === "rest"
               ? "bg-white text-slate-900 border border-slate-200"
-              : "text-slate-500 hover:text-slate-800"
+              : "text-slate-600 hover:text-slate-900"
           }`}
         >
-          <Icons.Code className="w-4 h-4" /> Endpoints REST (OpenAPI)
+          <Icons.Code className="w-4 h-4 shrink-0" /> Endpoints REST (OpenAPI)
         </button>
         <button
+          type="button"
           onClick={() => setActiveSection("mcp")}
-          className={`flex-1 py-2.5 px-3 min-h-[44px] text-xs font-bold uppercase tracking-wider transition-colors flex items-center justify-center gap-2 ${
+          className={`w-full py-2.5 px-3 min-h-[44px] text-xs font-bold uppercase tracking-wider transition-colors flex items-center justify-center gap-2 text-center cursor-pointer rounded-none ${
             activeSection === "mcp"
               ? "bg-white text-slate-900 border border-slate-200"
-              : "text-slate-500 hover:text-slate-800"
+              : "text-slate-600 hover:text-slate-900"
           }`}
         >
-          <Icons.Cpu className="w-4 h-4" /> Servidor MCP HTTP
+          <Icons.Cpu className="w-4 h-4 shrink-0" /> Servidor MCP HTTP
         </button>
         <button
+          type="button"
           onClick={() => setActiveSection("auth")}
-          className={`flex-1 py-2.5 px-3 min-h-[44px] text-xs font-bold uppercase tracking-wider transition-colors flex items-center justify-center gap-2 ${
+          className={`w-full py-2.5 px-3 min-h-[44px] text-xs font-bold uppercase tracking-wider transition-colors flex items-center justify-center gap-2 text-center cursor-pointer rounded-none ${
             activeSection === "auth"
               ? "bg-white text-slate-900 border border-slate-200"
-              : "text-slate-500 hover:text-slate-800"
+              : "text-slate-600 hover:text-slate-900"
           }`}
         >
-          <Icons.Lock className="w-4 h-4" /> Autenticación
+          <Icons.Lock className="w-4 h-4 shrink-0" /> Autenticación
         </button>
       </div>
 
       {/* TAB 1: REST Endpoints */}
       {activeSection === "rest" && (
-        <div className="space-y-6">
+        <div className="space-y-6 min-w-0">
           {/* Sub-filter by Category */}
-          <div className="flex flex-wrap items-center gap-2 bg-slate-50 p-2 border border-slate-200">
-            <span className="text-xs font-bold text-slate-500 uppercase px-2">Categoría:</span>
-            {["ALL", "Tareas", "Subtareas", "Organización"].map((cat) => (
-              <button
-                key={cat}
-                onClick={() => setSelectedCategory(cat)}
-                className={`px-3 py-1.5 min-h-[44px] text-xs font-bold uppercase tracking-wide transition-colors ${
-                  selectedCategory === cat
-                    ? "bg-indigo-600 text-white"
-                    : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-100"
-                }`}
-              >
-                {cat === "ALL" ? "Todos los Endpoints" : cat}
-              </button>
-            ))}
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 bg-slate-50 p-3 sm:p-2 border border-slate-200 rounded-none">
+            <span className="text-xs font-bold text-slate-500 uppercase px-1 sm:px-2">Categoría:</span>
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 w-full sm:w-auto">
+              {["ALL", "Tareas", "Subtareas", "Organización"].map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setSelectedCategory(cat)}
+                  className={`px-3 py-1.5 min-h-[44px] text-xs font-bold uppercase tracking-wide transition-colors text-center cursor-pointer rounded-none ${
+                    selectedCategory === cat
+                      ? "bg-indigo-600 text-white"
+                      : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-100"
+                  }`}
+                >
+                  {cat === "ALL" ? "Todos los Endpoints" : cat}
+                </button>
+              ))}
+            </div>
           </div>
 
           {/* Endpoints List */}
-          <div className="space-y-6">
+          <div className="space-y-6 min-w-0">
             {filteredEndpoints.map((ep) => {
               const currentLang = getLangForEndpoint(ep.id);
               const snippetText = ep.codeSnippets[currentLang];
 
               return (
-                <div key={ep.id} className="bg-white border border-slate-200 divide-y divide-slate-200">
+                <div key={ep.id} className="bg-white border border-slate-200 rounded-none divide-y divide-slate-200 min-w-0 overflow-hidden">
                   {/* Header */}
-                  <div className="p-4 sm:p-5 bg-slate-50/50 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 flex-wrap">
-                      <Badge variant={getMethodBadgeVariant(ep.method)} className="font-mono text-xs px-2.5 py-1">
+                  <div className="p-4 sm:p-5 bg-slate-50/50 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 min-w-0">
+                    <div className="flex items-center gap-2.5 sm:gap-3 flex-wrap min-w-0 w-full sm:w-auto">
+                      <Badge variant={getMethodBadgeVariant(ep.method)} className="font-mono text-xs px-2.5 py-1 shrink-0">
                         {ep.method}
                       </Badge>
-                      <span className="font-mono font-bold text-sm text-slate-900">{ep.path}</span>
-                      <span className="text-xs font-bold text-slate-500 bg-slate-100 px-2 py-0.5 border border-slate-200">
+                      <span className="font-mono font-bold text-xs sm:text-sm text-slate-900 break-all sm:break-normal min-w-0">
+                        {ep.path}
+                      </span>
+                      <span className="text-xs font-bold text-slate-500 bg-slate-100 px-2 py-0.5 border border-slate-200 rounded-none shrink-0">
                         {ep.category}
                       </span>
                     </div>
@@ -536,14 +555,38 @@ export default function ApiDocsClient() {
                   </div>
 
                   {/* Body Details */}
-                  <div className="p-4 sm:p-6 space-y-4">
+                  <div className="p-4 sm:p-6 space-y-4 min-w-0">
                     <p className="text-xs sm:text-sm text-slate-600">{ep.description}</p>
 
-                    {/* Parameters Table */}
+                    {/* Parameters (Mobile stacked cards + Desktop table) */}
                     {ep.parameters && ep.parameters.length > 0 && (
-                      <div className="space-y-2">
+                      <div className="space-y-2 min-w-0">
                         <h4 className="text-xs font-black text-slate-700 uppercase tracking-wide">Parámetros</h4>
-                        <div className="overflow-x-auto border border-slate-200">
+
+                        {/* Mobile cards */}
+                        <div className="md:hidden divide-y divide-slate-200 border border-slate-200 bg-white rounded-none">
+                          {ep.parameters.map((p) => (
+                            <div key={p.name} className="p-3 space-y-1.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="font-mono font-bold text-xs text-slate-900 break-all">
+                                  {p.name} {p.required && <span className="text-red-500">*</span>}
+                                </span>
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-[11px] font-mono bg-slate-100 text-slate-700 px-1.5 py-0.5 border border-slate-200 rounded-none">
+                                    {p.type}
+                                  </span>
+                                  <span className="text-[11px] font-mono bg-indigo-50 text-indigo-700 px-1.5 py-0.5 border border-indigo-200 rounded-none">
+                                    {p.in}
+                                  </span>
+                                </div>
+                              </div>
+                              <p className="text-xs text-slate-600 leading-relaxed">{p.description}</p>
+                            </div>
+                          ))}
+                        </div>
+
+                        {/* Desktop table */}
+                        <div className="hidden md:block overflow-x-auto border border-slate-200 rounded-none">
                           <table className="w-full text-left text-xs">
                             <thead className="bg-slate-50 text-slate-600 uppercase border-b border-slate-200">
                               <tr>
@@ -572,27 +615,28 @@ export default function ApiDocsClient() {
 
                     {/* Request Body Example if present */}
                     {ep.requestBody && (
-                      <div className="space-y-2">
+                      <div className="space-y-2 min-w-0">
                         <h4 className="text-xs font-black text-slate-700 uppercase tracking-wide">
                           Cuerpo de la Solicitud (JSON)
                         </h4>
-                        <pre className="bg-slate-100 border border-slate-300 text-slate-800 font-mono text-xs p-3 overflow-x-auto select-all">
+                        <pre className="bg-slate-100 border border-slate-300 rounded-none text-slate-800 font-mono text-[11px] sm:text-xs p-3 sm:p-4 max-w-full overflow-x-auto select-all">
                           {ep.requestBody}
                         </pre>
                       </div>
                     )}
 
                     {/* Code Snippets Box with Language Selector */}
-                    <div className="space-y-2 pt-2">
-                      <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-                        <div className="flex gap-1">
+                    <div className="space-y-2 pt-2 min-w-0">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 pb-2">
+                        <div className="grid grid-cols-3 sm:flex gap-1 w-full sm:w-auto">
                           {(["curl", "javascript", "python"] as CodeLang[]).map((lang) => (
                             <button
                               key={lang}
+                              type="button"
                               onClick={() => setLangForEndpoint(ep.id, lang)}
-                              className={`px-3 py-1 text-xs font-bold uppercase tracking-wider transition-colors min-h-[44px] ${
+                              className={`px-3 py-1 text-xs font-bold uppercase tracking-wider transition-colors min-h-[44px] cursor-pointer rounded-none ${
                                 currentLang === lang
-                                  ? "bg-slate-800 text-white"
+                                  ? "bg-indigo-600 text-white"
                                   : "text-slate-600 hover:text-slate-900 bg-slate-100"
                               }`}
                             >
@@ -601,24 +645,25 @@ export default function ApiDocsClient() {
                           ))}
                         </div>
                         <Button
+                          type="button"
                           variant="secondary"
                           onClick={() => copyToClipboard(snippetText, `${ep.id}-${currentLang}`)}
-                          className="min-h-[44px] text-xs font-bold uppercase tracking-wider"
+                          className="w-full sm:w-auto shrink-0 min-h-[44px] text-xs font-bold uppercase tracking-wider"
                         >
                           {copiedId === `${ep.id}-${currentLang}` ? "¡Copiado!" : "Copiar Código"}
                         </Button>
                       </div>
-                      <pre className="bg-slate-100 border border-slate-300 text-slate-800 font-mono text-xs p-4 overflow-x-auto leading-relaxed select-all">
+                      <pre className="bg-slate-100 border border-slate-300 rounded-none text-slate-800 font-mono text-[11px] sm:text-xs p-3 sm:p-4 max-w-full overflow-x-auto leading-relaxed select-all">
                         {snippetText}
                       </pre>
                     </div>
 
                     {/* Response Schema / Example */}
-                    <div className="space-y-2">
+                    <div className="space-y-2 min-w-0">
                       <h4 className="text-xs font-black text-slate-700 uppercase tracking-wide">
                         Respuesta Exitosa (200 OK / 201 Created)
                       </h4>
-                      <pre className="bg-slate-100 border border-slate-300 text-slate-800 font-mono text-xs p-3 overflow-x-auto select-all">
+                      <pre className="bg-slate-100 border border-slate-300 rounded-none text-slate-800 font-mono text-[11px] sm:text-xs p-3 sm:p-4 max-w-full overflow-x-auto select-all">
                         {ep.responseExample}
                       </pre>
                     </div>
@@ -632,13 +677,13 @@ export default function ApiDocsClient() {
 
       {/* TAB 2: MCP HTTP Server */}
       {activeSection === "mcp" && (
-        <div className="space-y-6">
-          <div className="bg-white border border-slate-200 p-6 space-y-4">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 bg-amber-100 text-amber-800 flex items-center justify-center font-bold text-sm">
+        <div className="space-y-6 min-w-0">
+          <div className="bg-white border border-slate-200 rounded-none p-4 sm:p-6 space-y-4 min-w-0 overflow-hidden">
+            <div className="flex items-start sm:items-center gap-3 min-w-0">
+              <div className="w-10 h-10 bg-amber-100 text-amber-800 border border-amber-200 flex items-center justify-center font-bold text-sm shrink-0">
                 MCP
               </div>
-              <div>
+              <div className="min-w-0">
                 <h3 className="text-base font-black text-slate-900">
                   Servidor Model Context Protocol (MCP) HTTP
                 </h3>
@@ -652,16 +697,17 @@ export default function ApiDocsClient() {
               métricas de productividad. Por diseño y seguridad, este servidor opera en modo <strong>estrictamente de sólo lectura (Read-Only)</strong>.
             </p>
 
-            <div className="p-4 bg-slate-50 border border-slate-200 space-y-2">
+            <div className="p-3 sm:p-4 bg-slate-50 border border-slate-200 rounded-none space-y-2 min-w-0">
               <span className="text-xs font-black text-slate-700 uppercase tracking-wider block">URL del Endpoint</span>
-              <div className="flex items-center gap-2">
-                <code className="text-xs bg-white border border-slate-300 p-2.5 font-mono text-indigo-700 font-bold flex-1 select-all">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                <code className="w-full min-w-0 text-xs bg-white border border-slate-300 p-2.5 font-mono text-indigo-700 font-bold break-all select-all">
                   https://tu-dominio.com/mcp
                 </code>
                 <Button
+                  type="button"
                   variant="secondary"
                   onClick={() => copyToClipboard("https://tu-dominio.com/mcp", "mcp-url")}
-                  className="min-h-[44px] text-xs font-bold"
+                  className="w-full sm:w-auto shrink-0 min-h-[44px] text-xs font-bold uppercase tracking-wider"
                 >
                   {copiedId === "mcp-url" ? "¡Copiado!" : "Copiar URL"}
                 </Button>
@@ -670,31 +716,35 @@ export default function ApiDocsClient() {
           </div>
 
           {/* Claude Desktop Configuration Example */}
-          <div className="bg-white border border-slate-200 p-6 space-y-4">
-            <h3 className="text-sm font-black text-slate-900 uppercase tracking-wide">
-              Configuración en Claude Desktop o Clientes MCP
-            </h3>
-            <p className="text-xs text-slate-600">
-              Agrega la siguiente configuración a tu archivo <code>claude_desktop_config.json</code> para conectar
-              Claude con tu CRM:
+          <div className="bg-white border border-slate-200 rounded-none p-4 sm:p-6 space-y-4 min-w-0 overflow-hidden">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <h3 className="text-sm font-black text-slate-900 uppercase tracking-wide">
+                Configuración en Claude Desktop o Clientes MCP
+              </h3>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => copyToClipboard(claudeConfigSnippet, "mcp-claude-config")}
+                className="w-full sm:w-auto shrink-0 min-h-[44px] text-xs font-bold uppercase tracking-wider"
+              >
+                {copiedId === "mcp-claude-config" ? "¡Copiado!" : "Copiar JSON"}
+              </Button>
+            </div>
+            <p className="text-xs sm:text-sm text-slate-600">
+              Agrega la siguiente configuración a tu archivo{" "}
+              <code className="bg-slate-100 px-1 py-0.5 text-slate-800 font-mono text-[11px] break-all">
+                claude_desktop_config.json
+              </code>{" "}
+              para conectar Claude con tu CRM:
             </p>
-            <pre className="bg-slate-100 border border-slate-300 text-slate-800 font-mono text-xs p-4 overflow-x-auto select-all">
-{`{
-  "mcpServers": {
-    "crm_of_life": {
-      "url": "https://tu-dominio.com/mcp",
-      "headers": {
-        "Authorization": "Bearer crol_live_tu_clave_aqui"
-      }
-    }
-  }
-}`}
+            <pre className="bg-slate-100 border border-slate-300 rounded-none text-slate-800 font-mono text-[11px] sm:text-xs p-3 sm:p-4 max-w-full overflow-x-auto select-all">
+              {claudeConfigSnippet}
             </pre>
           </div>
 
           {/* Tools Catalog */}
-          <div className="bg-white border border-slate-200">
-            <div className="px-5 py-3 border-b border-slate-200 bg-slate-50">
+          <div className="bg-white border border-slate-200 rounded-none min-w-0 overflow-hidden">
+            <div className="px-4 sm:px-5 py-3 border-b border-slate-200 bg-slate-50">
               <h3 className="text-xs font-black text-slate-700 uppercase tracking-wider">
                 Herramientas MCP Disponibles (5 Herramientas Read-Only)
               </h3>
@@ -727,13 +777,13 @@ export default function ApiDocsClient() {
                   args: "Sin argumentos requeridos",
                 },
               ].map((t) => (
-                <div key={t.name} className="p-4 sm:p-5 space-y-1 hover:bg-slate-50/50">
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono font-bold text-sm text-indigo-700">{t.name}</span>
-                    <Badge variant="success" className="text-xs">Sólo Lectura</Badge>
+                <div key={t.name} className="p-4 sm:p-5 space-y-1.5 hover:bg-slate-50/50 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono font-bold text-sm text-indigo-700 break-all">{t.name}</span>
+                    <Badge variant="success" className="text-xs shrink-0">Sólo Lectura</Badge>
                   </div>
-                  <p className="text-xs text-slate-600">{t.desc}</p>
-                  <p className="text-xs font-mono text-slate-500 pt-1">
+                  <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">{t.desc}</p>
+                  <p className="text-xs font-mono text-slate-500 pt-1 break-words leading-relaxed">
                     <strong>Parámetros:</strong> {t.args}
                   </p>
                 </div>
@@ -745,18 +795,22 @@ export default function ApiDocsClient() {
 
       {/* TAB 3: Authentication & Security */}
       {activeSection === "auth" && (
-        <div className="bg-white border border-slate-200 p-6 space-y-6">
+        <div className="bg-white border border-slate-200 rounded-none p-4 sm:p-6 space-y-6 min-w-0 overflow-hidden">
           <div className="space-y-2">
             <h3 className="text-base font-black text-slate-900 tracking-tight">
               Autenticación mediante Bearer Tokens
             </h3>
             <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-              Todas las llamadas a la API REST (<code>/api/v1/*</code>) y al servidor MCP (<code>/mcp</code>) requieren
-              que envíes tu token de acceso en la cabecera estándar HTTP <code>Authorization</code>:
+              Todas las llamadas a la API REST (
+              <code className="bg-slate-100 px-1 py-0.5 text-slate-800 font-mono text-[11px]">/api/v1/*</code>
+              ) y al servidor MCP (
+              <code className="bg-slate-100 px-1 py-0.5 text-slate-800 font-mono text-[11px]">/mcp</code>
+              ) requieren que envíes tu token de acceso en la cabecera estándar HTTP{" "}
+              <code className="bg-slate-100 px-1 py-0.5 text-slate-800 font-mono text-[11px]">Authorization</code>:
             </p>
           </div>
 
-          <div className="p-4 bg-slate-100 border border-slate-300 font-mono text-xs text-slate-800 select-all">
+          <div className="p-3 sm:p-4 bg-slate-100 border border-slate-300 rounded-none font-mono text-xs text-slate-800 overflow-x-auto break-all select-all">
             Authorization: Bearer crol_live_4a8b...
           </div>
 
@@ -764,7 +818,7 @@ export default function ApiDocsClient() {
             <h4 className="text-xs font-black text-slate-900 uppercase tracking-wide">
               Principios de Seguridad y Aislamiento Multi-Tenant
             </h4>
-            <ul className="space-y-2 text-xs text-slate-700 list-disc list-inside leading-relaxed">
+            <ul className="space-y-2.5 text-xs sm:text-sm text-slate-700 list-disc pl-5 leading-relaxed">
               <li>
                 <strong>Aislamiento estricto por Organización:</strong> Cada clave de API está ligada al entorno de
                 trabajo activo en el momento de su creación. No es posible acceder a datos de otro tenant con la misma clave.

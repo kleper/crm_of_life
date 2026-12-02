@@ -6,7 +6,11 @@ const { auth } = NextAuth(authConfig)
 
 export default auth((req) => {
   const isLoggedIn = !!req.auth
-  const isAuthRoute = req.nextUrl.pathname.startsWith('/login') || req.nextUrl.pathname.startsWith('/api/auth')
+  const isAuthRoute =
+    req.nextUrl.pathname.startsWith('/login') ||
+    req.nextUrl.pathname.startsWith('/forgot-password') ||
+    req.nextUrl.pathname.startsWith('/reset-password') ||
+    req.nextUrl.pathname.startsWith('/api/auth')
   const isPublicRoute = req.nextUrl.pathname.match(/\\.(png|svg|ico|js|css|json)$/)
 
   // Let auth routes and public assets pass

@@ -31,7 +31,7 @@ export default async function ApiSettingsPage() {
   }
 
   return (
-    <div className="p-4 sm:p-6 md:p-8 max-w-5xl mx-auto space-y-6">
+    <div className="w-full min-w-0 p-4 sm:p-6 md:p-8 max-w-5xl mx-auto space-y-6">
       <PageHeader
         title="Claves API e Integraciones"
         description="Genera y administra tokens de acceso Bearer para automatizaciones, scripts y clientes MCP (Model Context Protocol)."

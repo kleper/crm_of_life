@@ -609,3 +609,20 @@ export const kudo = pgTable("Kudo", {
 			name: "Kudo_tenant_id_fkey"
 		}).onUpdate("cascade").onDelete("cascade"),
 ]);
+
+export const passwordResetToken = pgTable("PasswordResetToken", {
+	id: text().primaryKey().notNull(),
+	userId: text().notNull(),
+	tokenHash: text().notNull(),
+	expiresAt: timestamp({ precision: 3, mode: 'string' }).notNull(),
+	usedAt: timestamp({ precision: 3, mode: 'string' }),
+	createdAt: timestamp({ precision: 3, mode: 'string' }).default(sql`CURRENT_TIMESTAMP`).notNull(),
+}, (table) => [
+	uniqueIndex("PasswordResetToken_tokenHash_key").using("btree", table.tokenHash.asc().nullsLast().op("text_ops")),
+	index("PasswordResetToken_userId_idx").using("btree", table.userId.asc().nullsLast().op("text_ops")),
+	foreignKey({
+			columns: [table.userId],
+			foreignColumns: [user.id],
+			name: "PasswordResetToken_userId_fkey"
+		}).onUpdate("cascade").onDelete("cascade"),
+]);

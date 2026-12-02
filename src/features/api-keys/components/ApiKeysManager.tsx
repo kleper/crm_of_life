@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Modal } from "@/components/ui/Modal";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import Icons from "@/components/ui/Icons";
+import { toast } from "@/lib/toast";
 import { createApiKeyAction, revokeApiKeyAction } from "../actions";
 
 interface ApiKeyItem {
@@ -52,8 +53,9 @@ export function ApiKeysManager({ initialKeys }: ApiKeysManagerProps) {
           setNewKeyName("");
           setExpiresDays("0");
         }
-      } catch (err: any) {
-        setErrorMessage(err.message || "Error al crear la clave de API");
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : "Error al crear la clave de API";
+        setErrorMessage(message);
       }
     });
   };
@@ -66,8 +68,9 @@ export function ApiKeysManager({ initialKeys }: ApiKeysManagerProps) {
         await revokeApiKeyAction(keyToRevoke.id);
         setKeys(keys.filter((k) => k.id !== keyToRevoke.id));
         setKeyToRevoke(null);
-      } catch (err: any) {
-        alert(err.message || "Error al revocar la clave");
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : "Error al revocar la clave";
+        toast.error(message);
       }
     });
   };
@@ -80,10 +83,10 @@ export function ApiKeysManager({ initialKeys }: ApiKeysManagerProps) {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 w-full min-w-0">
       {/* Top Banner & Action */}
-      <div className="bg-slate-50 border border-slate-200 p-4 sm:p-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-        <div>
+      <div className="bg-slate-50 border border-slate-200 rounded-none p-4 sm:p-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 min-w-0">
+        <div className="min-w-0">
           <h2 className="text-base sm:text-lg font-black text-slate-900 tracking-tight">
             Claves de Acceso Personal (Bearer Tokens)
           </h2>
@@ -92,12 +95,12 @@ export function ApiKeysManager({ initialKeys }: ApiKeysManagerProps) {
             asistente de IA preferido mediante el servidor <strong>MCP HTTP</strong>.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
+        <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-stretch sm:items-center gap-2.5 w-full md:w-auto shrink-0">
           <Link
             href="/docs/api"
-            className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-4 py-2 min-h-[44px] text-xs font-bold uppercase tracking-wider bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 transition-colors"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 min-h-[44px] text-xs font-bold uppercase tracking-wider bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 transition-colors rounded-none"
           >
-            <Icons.BookOpen className="w-4 h-4" /> Ver Documentación API
+            <Icons.BookOpen className="w-4 h-4 shrink-0" /> Ver Documentación API
           </Link>
           <Button
             variant="primary"
@@ -105,7 +108,7 @@ export function ApiKeysManager({ initialKeys }: ApiKeysManagerProps) {
               setErrorMessage(null);
               setIsCreateModalOpen(true);
             }}
-            className="flex-1 sm:flex-none min-h-[44px] uppercase tracking-wider text-xs font-bold"
+            className="w-full sm:w-auto min-h-[44px] uppercase tracking-wider text-xs font-bold"
           >
             + Nueva Clave API
           </Button>
@@ -113,7 +116,7 @@ export function ApiKeysManager({ initialKeys }: ApiKeysManagerProps) {
       </div>
 
       {/* Keys List */}
-      <div className="bg-white border border-slate-200">
+      <div className="bg-white border border-slate-200 rounded-none min-w-0 overflow-hidden">
         <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
           <h3 className="text-xs font-black text-slate-700 uppercase tracking-wider">
             Tus Claves Activas ({keys.length})
@@ -132,7 +135,7 @@ export function ApiKeysManager({ initialKeys }: ApiKeysManagerProps) {
             <Button
               variant="secondary"
               onClick={() => setIsCreateModalOpen(true)}
-              className="min-h-[44px] text-xs font-bold uppercase tracking-wider"
+              className="w-full sm:w-auto min-h-[44px] text-xs font-bold uppercase tracking-wider"
             >
               Crear mi primera clave
             </Button>
@@ -159,32 +162,32 @@ export function ApiKeysManager({ initialKeys }: ApiKeysManagerProps) {
               return (
                 <div
                   key={k.id}
-                  className="p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 hover:bg-slate-50/50 transition-colors"
+                  className="p-4 sm:p-5 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 hover:bg-slate-50/50 transition-colors min-w-0"
                 >
-                  <div className="space-y-1">
+                  <div className="space-y-1.5 min-w-0 flex-1">
                     <div className="flex items-center gap-2.5 flex-wrap">
-                      <span className="font-bold text-sm text-slate-900">{k.name}</span>
+                      <span className="font-bold text-sm text-slate-900 break-words">{k.name}</span>
                       {isExpired ? (
-                        <Badge variant="danger" className="text-xs">Expirada</Badge>
+                        <Badge variant="danger" className="text-xs shrink-0">Expirada</Badge>
                       ) : (
-                        <Badge variant="success" className="text-xs">Activa</Badge>
+                        <Badge variant="success" className="text-xs shrink-0">Activa</Badge>
                       )}
                     </div>
-                    <div className="flex items-center gap-3 text-xs text-slate-500 font-mono">
-                      <span className="bg-slate-100 px-2 py-0.5 border border-slate-200 text-slate-700">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-slate-500 font-mono">
+                      <span className="bg-slate-100 px-2 py-0.5 border border-slate-200 text-slate-700 rounded-none">
                         {k.keyPrefix}
                       </span>
                       <span suppressHydrationWarning>Creada: {createdDate}</span>
-                      <span className="hidden md:inline">•</span>
-                      <span suppressHydrationWarning className="hidden md:inline">Último uso: {lastUsedStr}</span>
+                      <span className="hidden sm:inline">•</span>
+                      <span suppressHydrationWarning>Último uso: {lastUsedStr}</span>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 w-full sm:w-auto justify-end pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100">
+                  <div className="flex items-center gap-2 w-full sm:w-auto justify-end pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100 shrink-0">
                     <Button
                       variant="ghost"
                       onClick={() => setKeyToRevoke(k)}
-                      className="text-xs text-red-600 hover:text-red-700 hover:bg-red-50 min-h-[44px] px-3 font-bold"
+                      className="w-full sm:w-auto text-xs text-red-600 hover:text-red-700 hover:bg-red-50 border border-red-200 sm:border-transparent min-h-[44px] px-3 font-bold"
                     >
                       Revocar
                     </Button>
@@ -197,10 +200,10 @@ export function ApiKeysManager({ initialKeys }: ApiKeysManagerProps) {
       </div>
 
       {/* Quick Integration Info Box */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div className="bg-white border border-slate-200 p-5 space-y-3">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 min-w-0">
+        <div className="bg-white border border-slate-200 rounded-none p-4 sm:p-5 space-y-3 min-w-0 overflow-hidden">
           <div className="flex items-center gap-2">
-            <span className="w-8 h-8 bg-indigo-50 border border-indigo-200 text-indigo-700 flex items-center justify-center font-bold text-xs">
+            <span className="w-8 h-8 bg-indigo-50 border border-indigo-200 text-indigo-700 flex items-center justify-center font-bold text-xs shrink-0">
               REST
             </span>
             <h4 className="text-sm font-black text-slate-900 uppercase tracking-wide">
@@ -211,15 +214,15 @@ export function ApiKeysManager({ initialKeys }: ApiKeysManagerProps) {
             CRUD completo de tareas, subtareas, usuarios y categorías con soporte para cURL, JavaScript y Python.
           </p>
           <div className="pt-2">
-            <code className="text-xs bg-slate-50 border border-slate-200 p-2 block text-slate-800 font-mono truncate">
+            <code className="text-xs bg-slate-50 border border-slate-200 rounded-none p-2 block text-slate-800 font-mono overflow-x-auto whitespace-nowrap max-w-full">
               GET /api/v1/tasks -H &quot;Authorization: Bearer &lt;TU_CLAVE&gt;&quot;
             </code>
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 p-5 space-y-3">
+        <div className="bg-white border border-slate-200 rounded-none p-4 sm:p-5 space-y-3 min-w-0 overflow-hidden">
           <div className="flex items-center gap-2">
-            <span className="w-8 h-8 bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center font-bold text-xs">
+            <span className="w-8 h-8 bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center font-bold text-xs shrink-0">
               MCP
             </span>
             <h4 className="text-sm font-black text-slate-900 uppercase tracking-wide">
@@ -230,7 +233,7 @@ export function ApiKeysManager({ initialKeys }: ApiKeysManagerProps) {
             Conecta Claude Desktop, Cursor o Antigravity directamente a tu CRM vía HTTP JSON-RPC para consultar tareas y productividad.
           </p>
           <div className="pt-2">
-            <code className="text-xs bg-slate-50 border border-slate-200 p-2 block text-slate-800 font-mono truncate">
+            <code className="text-xs bg-slate-50 border border-slate-200 rounded-none p-2 block text-slate-800 font-mono overflow-x-auto whitespace-nowrap max-w-full">
               POST /mcp (JSON-RPC 2.0 con Bearer Token)
             </code>
           </div>
@@ -279,12 +282,12 @@ export function ApiKeysManager({ initialKeys }: ApiKeysManagerProps) {
             <strong>Nota de seguridad:</strong> La clave operará con los mismos permisos de tu cuenta en esta organización. Podrás revocarla en cualquier momento.
           </div>
 
-          <div className="flex justify-end gap-3 pt-3 border-t border-slate-200">
+          <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 sm:gap-3 pt-3 border-t border-slate-200">
             <Button
               type="button"
               variant="ghost"
               onClick={() => setIsCreateModalOpen(false)}
-              className="min-h-[44px]"
+              className="w-full sm:w-auto min-h-[44px]"
             >
               Cancelar
             </Button>
@@ -292,7 +295,7 @@ export function ApiKeysManager({ initialKeys }: ApiKeysManagerProps) {
               type="submit"
               variant="primary"
               disabled={isPending || !newKeyName.trim()}
-              className="min-h-[44px] uppercase tracking-wider text-xs font-bold"
+              className="w-full sm:w-auto min-h-[44px] uppercase tracking-wider text-xs font-bold"
             >
               {isPending ? "Generando..." : "Crear Clave"}
             </Button>
@@ -321,17 +324,17 @@ export function ApiKeysManager({ initialKeys }: ApiKeysManagerProps) {
             <label className="text-xs font-bold text-slate-700 uppercase tracking-wide block">
               Tu Clave Secreta
             </label>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2">
               <input
                 type="text"
                 readOnly
                 value={createdKey || ""}
-                className="w-full bg-slate-50 border border-slate-300 p-3 font-mono text-xs sm:text-sm text-slate-900 select-all outline-none rounded-none"
+                className="w-full min-w-0 bg-slate-50 border border-slate-300 p-3 font-mono text-xs sm:text-sm text-slate-900 select-all outline-none rounded-none"
               />
               <Button
                 variant={isCopied ? "primary" : "secondary"}
                 onClick={handleCopyKey}
-                className="shrink-0 min-h-[44px] px-4 font-bold text-xs"
+                className="w-full sm:w-auto shrink-0 min-h-[44px] px-4 font-bold text-xs"
               >
                 {isCopied ? "¡Copiada!" : "Copiar"}
               </Button>
@@ -342,7 +345,7 @@ export function ApiKeysManager({ initialKeys }: ApiKeysManagerProps) {
             <Button
               variant="primary"
               onClick={() => setCreatedKey(null)}
-              className="min-h-[44px] uppercase tracking-wider text-xs font-bold"
+              className="w-full sm:w-auto min-h-[44px] uppercase tracking-wider text-xs font-bold"
             >
               Entendido, ya la guardé
             </Button>

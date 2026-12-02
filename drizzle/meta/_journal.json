@@ -8,6 +8,13 @@
       "when": 1791229909535,
       "tag": "0000_slim_blue_marvel",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796223668947,
+      "tag": "0001_fantastic_silver_samurai",
+      "breakpoints": true
     }
   ]
 }
